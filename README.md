@@ -18,6 +18,7 @@
 </p>
 
 <p align="center">
+  <a href="#portal-preview">Screenshots</a> ·
   <a href="#quick-start">Collector</a> ·
   <a href="#security-portal">Security portal</a> ·
   <a href="#agent-instrumentation">Instrumentation</a> ·
@@ -44,11 +45,58 @@ Node runtime, frontend CDN, mandatory cloud account, or automatic outbound telem
 Bounded queues, fixed worker pools, and limited recent views are design choices—not
 unmeasured claims of zero overhead. KiwiDefender does not block or remediate workloads.
 
-> **Status:** the `0.2.0-rc.1` collector hardening was merged through
-> [PR #1](https://github.com/bradlnz/kiwidefender/pull/1). The optional portal is the
-> `0.3.0-rc.1` candidate on `feat/local-security-portal`. Use that branch for the
-> portal commands below until its PR is merged. This is a local, single-admin
-> preview, not a production certification or an internet-facing fleet service.
+> **Status:** `main` includes the hardened collector and the optional
+> **0.3.0-rc.1 security portal**, merged through
+> [PR #1](https://github.com/bradlnz/kiwidefender/pull/1) and
+> [PR #3](https://github.com/bradlnz/kiwidefender/pull/3).
+> The portal remains a local, single-admin preview—not a production certification,
+> an internet-facing fleet service, or a deployment to your infrastructure.
+
+## Portal preview
+
+Explore the running **0.3.0-rc.1 security portal** below.
+Follow [Security portal](#security-portal) or the
+[portal setup guide](docs/portal.md) to launch your own local workspace from `main`.
+
+> **Real interface, demo evidence.** These are browser screenshots of the running
+> portal, not design mockups. The four `DEMO-ADVISORY` entries are synthetic examples,
+> not real CVEs or findings from your infrastructure. Runtime panels are intentionally
+> empty; providers are disabled and no real API keys or provider requests were used.
+
+![KiwiDefender overview with synthetic scanner findings, workspace health, and empty runtime activity](assets/screenshots/portal-overview.png)
+
+<p align="center"><sub>Overview — scanner findings and workspace visibility, without an invented all-clear.</sub></p>
+
+<details>
+<summary><strong>Explore findings, AI settings, and the mobile layout</strong></summary>
+
+### Findings review
+
+Inspect reported severity, affected packages, installed/fixed versions, scan coverage,
+and manual triage. The example advisories below are deliberately labelled `DEMO`.
+
+![Findings table showing four synthetic DEMO advisories, severity filters, package versions, and triage](assets/screenshots/portal-findings.png)
+
+### AI settings
+
+Configure provider keys and model IDs. Saved key fields remain empty; providers stay
+disabled in this demonstration. Saving settings does not send a provider request.
+
+![AI settings showing a disabled demonstration provider with a saved key and an empty replacement-key field](assets/screenshots/portal-ai-settings.png)
+
+### Mobile console
+
+The same portal and demo evidence at a 390-pixel viewport. Tables and navigation
+retain their normal in-panel scrolling; the document itself does not overflow.
+
+<p align="center">
+  <img src="assets/screenshots/portal-mobile.png" alt="KiwiDefender responsive mobile overview with synthetic demo findings" width="390">
+</p>
+
+</details>
+
+[Capture provenance and reproduction instructions](assets/screenshots/README.md) ·
+[Source revision, browser, dimensions, and image checksums](assets/screenshots/capture.json)
 
 ## Quick start
 
@@ -57,7 +105,7 @@ Release packaging requires the exact compiler in [`.go-version`](.go-version).
 The Go 1.23 source-language baseline does not make that old compiler a release choice.
 
 ```sh
-git clone --branch feat/local-security-portal git@github.com:bradlnz/kiwidefender.git
+git clone --branch main git@github.com:bradlnz/kiwidefender.git
 cd kiwidefender
 make check
 

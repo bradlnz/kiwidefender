@@ -1,0 +1,51 @@
+{
+  "source_commit": "ec1bbf22bbf70d190916f6eb8cdaaabb5591f684",
+  "portal_source_commit": "a11357f7a4f6b1874d1ac2f12e0d811b9829d929",
+  "browser": "151.0.7922.34",
+  "method": "Live loopback portal rendered by Chromium/Playwright; no UI restyling or mocked API responses",
+  "data": "Four synthetic DEMO advisories; empty runtime telemetry; one disabled synthetic provider credential",
+  "provider_requests": 0,
+  "browser_errors": [],
+  "captures": [
+    {
+      "file": "portal-overview.png",
+      "view": "overview",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "sha256": "6177f76b46b50c287cee84297802bb779427e4ad08a54488ced5074514945fed",
+      "bytes": 170012
+    },
+    {
+      "file": "portal-findings.png",
+      "view": "findings",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "sha256": "2c81cbca9b43f4d1c9275128f5ad031dc88043f555d6c1a53349e5266796ef6c",
+      "bytes": 167632
+    },
+    {
+      "file": "portal-ai-settings.png",
+      "view": "settings",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "sha256": "543967e8f7b04ab1ea597e4bf6d28b828ee6845db8f3472c3d2bbd1ee8148131",
+      "bytes": 162632
+    },
+    {
+      "file": "portal-mobile.png",
+      "view": "overview",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "sha256": "6280fc6dd5338c49c7133bb9b5d1977c6d7d2490d520a346095518ade4ac7fa6",
+      "bytes": 140563
+    }
+  ]
+}
