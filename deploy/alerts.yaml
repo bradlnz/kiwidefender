@@ -1,0 +1,26 @@
+groups:
+  - name: kiwidefender
+    rules:
+      - alert: KiwiDefenderUnavailable
+        expr: up{job="kiwidefender"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: KiwiDefender cannot be scraped by the local metrics collector
+      - alert: KiwiDefenderDroppingEvents
+        expr: rate(kiwidefender_events_dropped_total[5m]) > 0
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: Increase capacity or sampling interval after investigating load
+      - alert: KiwiDefenderQueuePressure
+        expr: kiwidefender_queue_depth / kiwidefender_queue_capacity > 0.8
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: KiwiDefender event queue is persistently near capacity
+      - alert: KiwiDefenderUncertainPersistence
+        expr: increase(kiwidefender_ingest_uncertain_batches_total[5m]) > 0
+        labels: {severity: critical}
+        annotations:
+          summary: Inspect storage and reconcile calls by call_key before retrying

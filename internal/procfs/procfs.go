@@ -4,6 +4,7 @@ package procfs
 
 import (
 	"bufio"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -206,13 +207,18 @@ func (r *Reader) Read(pid int) (model.Process, error) {
 	return p, nil
 }
 
-func (r *Reader) Snapshot() (Snapshot, error) {
+func (r *Reader) Snapshot() (Snapshot, error) { return r.SnapshotContext(context.Background()) }
+
+func (r *Reader) SnapshotContext(ctx context.Context) (Snapshot, error) {
 	s := Snapshot{At: time.Now(), Processes: make(map[int]model.Process), Present: make(map[int]bool)}
 	entries, err := os.ReadDir(r.Root)
 	if err != nil {
 		return s, err
 	}
 	for _, e := range entries {
+		if err := ctx.Err(); err != nil {
+			return s, err
+		}
 		pid, err := strconv.Atoi(e.Name())
 		if err != nil || pid <= 0 || !e.IsDir() {
 			continue
@@ -229,8 +235,10 @@ func (r *Reader) Snapshot() (Snapshot, error) {
 }
 
 type Index struct {
-	mu    sync.RWMutex
-	items map[model.Identity]model.Process
+	MaxAge  time.Duration // configure before use; defaults to 30s
+	updated time.Time
+	mu      sync.RWMutex
+	items   map[model.Identity]model.Process
 }
 
 func (i *Index) Replace(ps map[int]model.Process) {
@@ -242,11 +250,19 @@ func (i *Index) Replace(ps map[int]model.Process) {
 	}
 	i.mu.Lock()
 	i.items = items
+	i.updated = time.Now()
 	i.mu.Unlock()
 }
 func (i *Index) Match(id model.Identity) (model.Process, bool) {
 	i.mu.RLock()
 	defer i.mu.RUnlock()
+	age := i.MaxAge
+	if age <= 0 {
+		age = 30 * time.Second
+	}
+	if time.Since(i.updated) > age {
+		return model.Process{}, false
+	}
 	p, ok := i.items[id]
 	return p, ok
 }
@@ -255,29 +271,36 @@ func (i *Index) Match(id model.Identity) (model.Process, bool) {
 // processes that begin and end between snapshots. It never invents exit codes.
 type Tracker struct {
 	previous Snapshot
+	known    map[int]model.Process // retain identity across temporarily unreadable scans
 	Hz       float64
 }
 
 func (t *Tracker) Apply(s Snapshot, emit func(string, any)) {
+	if t.known == nil {
+		t.known = make(map[int]model.Process)
+	}
 	for pid, p := range s.Processes {
-		old, exists := t.previous.Processes[pid]
+		old, exists := t.known[pid]
 		kind := "process.observed"
 		if exists && old.Key == p.Key {
 			kind = "process.sample"
 			dt := s.At.Sub(t.previous.At).Seconds()
-			if dt > 0 && t.Hz > 0 && p.CPUTicks >= old.CPUTicks {
-				cpu := float64(p.CPUTicks-old.CPUTicks) / t.Hz / dt * 100
+			baseline, readable := t.previous.Processes[pid]
+			if readable && baseline.Key == p.Key && dt > 0 && t.Hz > 0 && p.CPUTicks >= baseline.CPUTicks {
+				cpu := float64(p.CPUTicks-baseline.CPUTicks) / t.Hz / dt * 100
 				p.CPUPercent = &cpu // 100% means one CPU core.
 			}
 		} else if exists {
 			emit("process.disappeared", map[string]any{"key": old.Key, "pid": pid, "reason": "pid_reused"})
 		}
 		s.Processes[pid] = p
+		t.known[pid] = p
 		emit(kind, p)
 	}
-	for pid, old := range t.previous.Processes {
+	for pid, old := range t.known {
 		if !s.Present[pid] {
 			emit("process.disappeared", map[string]any{"key": old.Key, "pid": pid, "reason": "not_visible_in_procfs"})
+			delete(t.known, pid)
 		}
 	}
 	// A still-present but unreadable process is not declared dead. Reset its CPU

@@ -1,7 +1,9 @@
-.git
-bin
-data
-runtime
-secrets
-*.token
-.env
+**
+!Dockerfile
+!dist/
+!dist/linux_amd64/
+!dist/linux_amd64/kiwidefender
+!dist/linux_arm64/
+!dist/linux_arm64/kiwidefender
+!dist/image-data/
+!dist/image-data/.keep

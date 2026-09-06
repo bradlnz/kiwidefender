@@ -1,26 +1,30 @@
 [Unit]
 Description=KiwiDefender process, Docker and agent-call monitor
-After=network.target docker.service
+After=network.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 Type=simple
 User=kiwidefender
 Group=kiwidefender
-# Docker socket access is root-equivalent. Remove this and disable Docker when unnecessary.
-SupplementaryGroups=docker
-ExecStart=/usr/local/bin/kiwidefender --data-dir=/var/lib/kiwidefender --token-file=/etc/kiwidefender/token --ingest-socket=/run/kiwidefender/ingest.sock
+# Safe native default: Docker disabled. See deployment.md for explicit opt-in.
+ExecStart=/usr/local/bin/kiwidefender --data-dir=/var/lib/kiwidefender --token-file=/etc/kiwidefender/token --ingest-socket=/run/kiwidefender/ingest.sock --docker-socket=
+ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=5
-TimeoutStopSec=20
+TimeoutStopSec=30
 UMask=0077
 StateDirectory=kiwidefender
 StateDirectoryMode=0700
 RuntimeDirectory=kiwidefender
 RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=restart
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
+PrivateDevices=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true

@@ -111,3 +111,48 @@ func BenchmarkParseStat(b *testing.B) {
 		}
 	}
 }
+
+func TestExpiredIndexDoesNotCorrelate(t *testing.T) {
+	id := model.Identity{PID: 1, PIDNamespace: "pid:[1]"}
+	i := &Index{MaxAge: time.Second}
+	i.Replace(map[int]model.Process{1: {Identity: id}})
+	if _, ok := i.Match(id); !ok {
+		t.Fatal("fresh identity missing")
+	}
+	i.mu.Lock()
+	i.updated = time.Now().Add(-time.Hour)
+	i.mu.Unlock()
+	if _, ok := i.Match(id); ok {
+		t.Fatal("stale identity matched")
+	}
+}
+func FuzzParseStat(f *testing.F) {
+	f.Add(statFixture())
+	f.Add("1 (x)) R")
+	f.Fuzz(func(t *testing.T, input string) { _, _ = ParseStat(input, 4096) })
+}
+func FuzzContainerID(f *testing.F) {
+	f.Add("0::/docker/" + strings.Repeat("a", 64))
+	f.Fuzz(func(t *testing.T, input string) {
+		id := ContainerID(input)
+		if id != "" && len(id) != 64 {
+			t.Fatal("invalid ID length")
+		}
+	})
+}
+
+// A process can exit between reading the proc directory and its stat file.
+// Losing its last-known identity here would suppress the next disappearance.
+func TestTrackerUnreadableThenGone(t *testing.T) {
+	tracker := Tracker{Hz: 100}
+	var kinds []string
+	emit := func(kind string, _ any) { kinds = append(kinds, kind) }
+	p := model.Process{PID: 42, Key: "old"}
+	tracker.Apply(Snapshot{Processes: map[int]model.Process{42: p}, Present: map[int]bool{42: true}}, emit)
+	tracker.Apply(Snapshot{Present: map[int]bool{42: true}}, emit)
+	tracker.Apply(Snapshot{}, emit)
+	tracker.Apply(Snapshot{}, emit)
+	if fmt.Sprint(kinds) != "[process.observed process.disappeared]" {
+		t.Fatalf("lost or duplicated disappearance: %v", kinds)
+	}
+}

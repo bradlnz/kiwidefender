@@ -64,9 +64,23 @@ def main():
                 assert request("GET", "/metrics")[0] == 200
                 second = subprocess.run(command, env=env, capture_output=True, timeout=5)
                 assert second.returncode != 0 and b"already in use" in second.stderr
-                child = subprocess.Popen(["sleep", "0.5"])
+                child = subprocess.Popen(["sleep", "30"])
                 child_pid = child.pid
-                time.sleep(0.2)
+                def wait_for_process_event(kind):
+                    deadline = time.monotonic() + 10
+                    while time.monotonic() < deadline:
+                        if daemon.poll() is not None:
+                            raise RuntimeError("daemon stopped before " + kind)
+                        # Only the final, unterminated line can be in flight.
+                        # Completed malformed records must still fail this test.
+                        live_data = (root / "data/events.jsonl").read_bytes()
+                        completed = [json.loads(line) for line in live_data.split(b"\n")[:-1]]
+                        if any(r["kind"] == kind and r["data"]["pid"] == child_pid for r in completed):
+                            return
+                        time.sleep(0.05)
+                    raise AssertionError("process event not persisted: " + kind)
+
+                wait_for_process_event("process.observed")
                 stat = Path("/proc/self/stat").read_text()
                 start_ticks = int(stat[stat.rfind(")") + 2:].split()[19])
                 now = datetime.datetime.now(datetime.timezone.utc)
@@ -80,8 +94,9 @@ def main():
                         "pid": os.getpid(), "start_ticks": start_ticks}}
                 assert request("POST", "/v1/agent-calls", json.dumps({"calls": [call]}))[0] == 202
                 assert request("POST", "/v1/agent-calls", json.dumps({"calls": [call], "prompt": "must-not-persist"}))[0] == 400
+                child.terminate()
                 child.wait(timeout=3)
-                time.sleep(0.3)
+                wait_for_process_event("process.disappeared")
                 daemon.terminate()
                 assert daemon.wait(timeout=5) == 0
                 records = [json.loads(line) for line in (root / "data/events.jsonl").read_text().splitlines()]
@@ -98,7 +113,7 @@ def main():
                 if daemon.poll() is None:
                     daemon.kill()
                     daemon.wait(timeout=5)
-                if daemon.returncode not in (0, None):
+                if daemon.returncode not in (0, None) or sys.exc_info()[0] is not None:
                     log.seek(0)
                     print(log.read(), file=sys.stderr)
 

@@ -2,8 +2,10 @@ package ingest
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"github.com/bradlnz/kiwidefender/internal/model"
+	"github.com/bradlnz/kiwidefender/internal/pipeline"
 	"github.com/bradlnz/kiwidefender/internal/procfs"
 	"net/http"
 	"net/http/httptest"
@@ -18,12 +20,12 @@ type mockQueue struct {
 }
 
 func (q *mockQueue) Event(k string, d any) model.Event { return model.Event{Kind: k, Data: d} }
-func (q *mockQueue) Batch(e []model.Event) bool {
+func (q *mockQueue) Submit(_ context.Context, e []model.Event) error {
 	if q.reject {
-		return false
+		return pipeline.ErrUnavailable
 	}
 	q.events = append(q.events, e...)
-	return true
+	return nil
 }
 func validCall() model.Call {
 	return model.Call{TraceID: strings.Repeat("a", 32), SpanID: strings.Repeat("b", 16), Operation: "execute_tool", Tool: "search", StartedAt: time.Now().Add(-time.Second), EndedAt: time.Now(), Status: "ok"}
@@ -109,5 +111,71 @@ func TestValidation(t *testing.T) {
 		if Validate(c, time.Now()) == nil {
 			t.Fatal(i)
 		}
+	}
+}
+
+func TestTokenRotationAndRateLimit(t *testing.T) {
+	q := &mockQueue{}
+	token := strings.Repeat("s", 32)
+	h, err := New(q, nil, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.SetRate(1, 64); err != nil {
+		t.Fatal(err)
+	}
+	if !h.allow(64) || h.allow(1) {
+		t.Fatal("rate cap not enforced")
+	}
+	if err := h.RotateToken("short"); err == nil {
+		t.Fatal("unsafe rotation accepted")
+	}
+	send := func(token string) int {
+		r := httptest.NewRequest("POST", "/v1/agent-calls", bytes.NewReader(payload(validCall())))
+		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.Auth(h).ServeHTTP(w, r)
+		return w.Code
+	}
+	if send(token) != 429 {
+		t.Fatal("valid old token should hit rate limit, not auth failure")
+	}
+	newer := strings.Repeat("n", 32)
+	if err := h.RotateToken(newer); err != nil {
+		t.Fatal(err)
+	}
+	if send(token) != 401 || send(newer) != 429 {
+		t.Fatal("rotation failed")
+	}
+	if len(q.events) != 0 {
+		t.Fatal("rate-limited records persisted")
+	}
+}
+
+type uncertainQueue struct{ mockQueue }
+
+func (q *uncertainQueue) Submit(context.Context, []model.Event) error { return pipeline.ErrUncertain }
+func TestUncertainPersistenceNotReportedAsRejection(t *testing.T) {
+	h, _ := New(&uncertainQueue{}, nil, strings.Repeat("s", 32))
+	r := httptest.NewRequest("POST", "/v1/agent-calls", bytes.NewReader(payload(validCall())))
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 504 || w.Header().Get("Retry-After") != "" || !strings.Contains(w.Body.String(), "unknown") {
+		t.Fatal(w.Code, w.Body)
+	}
+}
+func TestFsyncResponseAndCanonicalCallKey(t *testing.T) {
+	q := &mockQueue{}
+	c := validCall()
+	c.TraceID = strings.ToUpper(c.TraceID)
+	w := request(t, q, nil, payload(c), true)
+	if !strings.Contains(w.Body.String(), "local_fsync") {
+		t.Fatal(w.Body.String())
+	}
+	recorded := q.events[0].Data.(model.RecordedCall)
+	if recorded.CallKey != strings.ToLower(c.TraceID)+":"+c.SpanID {
+		t.Fatal(recorded.CallKey)
 	}
 }

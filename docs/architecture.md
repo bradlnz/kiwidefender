@@ -8,11 +8,11 @@ Instrumented apps -- bearer-authenticated JSON call batches -----+
                      recent process index
 ```
 
-The Go standard library is the only runtime dependency. Host sampling and Docker collectors are independent goroutines. Four workers bound Docker stats concurrency; eight handlers bound active call ingestion. HTTP timeouts, request/response size limits, a 4,096-event queue and bounded event deduplication avoid unbounded buffering in those paths. Process-index memory still scales with visible process count.
+The Go standard library is the only runtime dependency. Host sampling and Docker collectors are independent goroutines. Four workers bound Docker stats concurrency; eight handlers bound active call ingestion. A shared 128-connection budget and a global token-bucket call quota bound inbound work. HTTP timeouts, request/response size limits, a 4,096-event queue and bounded event deduplication avoid unbounded buffering in those paths. Process-index memory still scales with visible process count.
 
 A process key combines boot ID, collector-visible PID and start ticks. SDK identity additionally uses the innermost PID and PID namespace so host-observed container processes can match container-generated telemetry. Procfs is reread to reject PID reuse during collection. A temporarily unreadable process is not reported dead; CPU baselines reset after missing samples.
 
-The store is a rolling local event sink, not a database or export WAL. IDs are unique per collector run/sequence. Trace/span IDs support application call relationships but no graph index/query API is built yet. Call identity is untrusted input even after a successful index match.
+The store is a rolling local event sink, not a database or export WAL. IDs are unique per collector run/sequence. Trace/span IDs support application call relationships but no graph index/query API is built yet. Calls carry a stable trace/span-derived call_key for downstream duplicate reconciliation. Agent-call responses wait for grouped local fsync; host/container sampling remains best effort. Call identity is untrusted input even after a successful index match.
 
 Docker API access is version-negotiated in the tested range 1.41..1.45, uses one-shot stats and GET requests only. Stream reconnection replays from a seconds cursor with a fixed 4,096-entry deduplication ring. Replay gaps are reported, not concealed. Metadata is selected into typed structs rather than forwarding arbitrary Docker fields.
 

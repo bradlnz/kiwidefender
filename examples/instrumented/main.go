@@ -14,7 +14,7 @@ func main() {
 		log.Fatal(err)
 	}
 	defer client.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	ctx, agent, err := agentcall.Begin(ctx, "invoke_agent", "demo")
 	if err != nil {
@@ -32,5 +32,5 @@ func main() {
 	if err := client.Send(ctx, tool, agent); err != nil {
 		log.Fatal(err)
 	}
-	log.Print("two call records accepted into the collector memory queue")
+	log.Print("two call records synchronized to collector local storage")
 }
