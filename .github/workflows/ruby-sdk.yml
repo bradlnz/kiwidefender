@@ -1,0 +1,55 @@
+name: Ruby SDK
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ruby-sdk-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  rails:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby: ['3.3', '3.4']
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@95ef2b042f9d7a56d8268cba8559e2842e2ad01b
+        with:
+          ruby-version: ${{ matrix.ruby }}
+          bundler-cache: false
+      - name: Install pinned Rails integration dependencies
+        env:
+          BUNDLE_GEMFILE: sdks/ruby/Gemfile
+        run: bundle install --jobs 4 --retry 2
+      - name: Shared policy, Rack, context, fork and process tests
+        env:
+          BUNDLE_GEMFILE: sdks/ruby/Gemfile
+        run: bundle exec make ruby-test
+      - name: Real Rails controller and Active Job callbacks
+        env:
+          BUNDLE_GEMFILE: sdks/ruby/Gemfile
+        run: bundle exec make rails-test
+      - name: Package without publication
+        working-directory: sdks/ruby
+        run: gem build kiwidefender.gemspec
+      - name: Capture resolved versions and lockfile
+        if: always()
+        env:
+          BUNDLE_GEMFILE: sdks/ruby/Gemfile
+        run: |
+          mkdir -p ruby-evidence
+          ruby --version > ruby-evidence/runtime.txt
+          bundle list > ruby-evidence/dependencies.txt
+          cp sdks/ruby/Gemfile.lock ruby-evidence/Gemfile.lock
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ruby-sdk-${{ matrix.ruby }}
+          path: ruby-evidence/
+          retention-days: 14

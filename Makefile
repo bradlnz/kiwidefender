@@ -54,3 +54,10 @@ portal-browser: portal
 
 node-test:
 	node --test sdks/node/test.mjs sdks/node/*.test.mjs
+
+.PHONY: ruby-test rails-test
+ruby-test:
+	ruby -I sdks/ruby/lib -I sdks/ruby/test -e 'Dir["sdks/ruby/test/*_test.rb"].sort.each { |f| require_relative f }'
+
+rails-test:
+	ruby -I sdks/ruby/lib -I sdks/ruby/test sdks/ruby/integration/rails_test.rb

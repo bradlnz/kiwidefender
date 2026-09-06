@@ -12,3 +12,9 @@ __pycache__/
 
 /portal-data/
 /portal-secrets/
+/sdks/ruby/.bundle/
+/sdks/ruby/vendor/
+/sdks/ruby/*.gem
+/sdks/ruby/log/
+/sdks/ruby/tmp/
+/ruby-evidence/
