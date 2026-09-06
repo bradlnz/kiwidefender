@@ -140,3 +140,19 @@ func FuzzContainerID(f *testing.F) {
 		}
 	})
 }
+
+// A process can exit between reading the proc directory and its stat file.
+// Losing its last-known identity here would suppress the next disappearance.
+func TestTrackerUnreadableThenGone(t *testing.T) {
+	tracker := Tracker{Hz: 100}
+	var kinds []string
+	emit := func(kind string, _ any) { kinds = append(kinds, kind) }
+	p := model.Process{PID: 42, Key: "old"}
+	tracker.Apply(Snapshot{Processes: map[int]model.Process{42: p}, Present: map[int]bool{42: true}}, emit)
+	tracker.Apply(Snapshot{Present: map[int]bool{42: true}}, emit)
+	tracker.Apply(Snapshot{}, emit)
+	tracker.Apply(Snapshot{}, emit)
+	if fmt.Sprint(kinds) != "[process.observed process.disappeared]" {
+		t.Fatalf("lost or duplicated disappearance: %v", kinds)
+	}
+}

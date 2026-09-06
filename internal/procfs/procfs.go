@@ -271,29 +271,36 @@ func (i *Index) Match(id model.Identity) (model.Process, bool) {
 // processes that begin and end between snapshots. It never invents exit codes.
 type Tracker struct {
 	previous Snapshot
+	known    map[int]model.Process // retain identity across temporarily unreadable scans
 	Hz       float64
 }
 
 func (t *Tracker) Apply(s Snapshot, emit func(string, any)) {
+	if t.known == nil {
+		t.known = make(map[int]model.Process)
+	}
 	for pid, p := range s.Processes {
-		old, exists := t.previous.Processes[pid]
+		old, exists := t.known[pid]
 		kind := "process.observed"
 		if exists && old.Key == p.Key {
 			kind = "process.sample"
 			dt := s.At.Sub(t.previous.At).Seconds()
-			if dt > 0 && t.Hz > 0 && p.CPUTicks >= old.CPUTicks {
-				cpu := float64(p.CPUTicks-old.CPUTicks) / t.Hz / dt * 100
+			baseline, readable := t.previous.Processes[pid]
+			if readable && baseline.Key == p.Key && dt > 0 && t.Hz > 0 && p.CPUTicks >= baseline.CPUTicks {
+				cpu := float64(p.CPUTicks-baseline.CPUTicks) / t.Hz / dt * 100
 				p.CPUPercent = &cpu // 100% means one CPU core.
 			}
 		} else if exists {
 			emit("process.disappeared", map[string]any{"key": old.Key, "pid": pid, "reason": "pid_reused"})
 		}
 		s.Processes[pid] = p
+		t.known[pid] = p
 		emit(kind, p)
 	}
-	for pid, old := range t.previous.Processes {
+	for pid, old := range t.known {
 		if !s.Present[pid] {
 			emit("process.disappeared", map[string]any{"key": old.Key, "pid": pid, "reason": "not_visible_in_procfs"})
+			delete(t.known, pid)
 		}
 	}
 	// A still-present but unreadable process is not declared dead. Reset its CPU
