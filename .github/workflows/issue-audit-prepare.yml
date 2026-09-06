@@ -1,0 +1,21 @@
+name: Prepare verified issue fixes
+on:
+  push:
+    branches: [chore/issue-audit-fixes]
+    paths: [.audit/**, .github/workflows/issue-audit-prepare.yml]
+permissions:
+  contents: write
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Prepare reviewed source and verify exact local hashes
+        run: |
+          python3 .audit/update_docs.py
+          python3 .audit/prepare.py
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
