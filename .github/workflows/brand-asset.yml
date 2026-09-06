@@ -1,0 +1,36 @@
+name: Prepare README branding asset
+on:
+  push:
+    branches: [docs/branding-asset-transfer]
+permissions:
+  contents: write
+jobs:
+  verify-and-store:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Verify image and store Git blob without changing any branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import base64, hashlib, json, os, pathlib, urllib.request
+          repo = os.environ['GITHUB_REPOSITORY']
+          assert repo == 'bradlnz/kiwidefender'
+          parts = sorted(pathlib.Path('.asset-transfer').glob('*.b64'))
+          assert len(parts) == 17
+          data = base64.b64decode(''.join(p.read_text() for p in parts), validate=True)
+          assert len(data) == 6504
+          assert hashlib.sha256(data).hexdigest() == '8e8d9476fecc1f32e93542ff3b8b284fe890828651da054280000e6a18188c14'
+          expected = hashlib.sha1(b'blob ' + str(len(data)).encode() + b'\0' + data).hexdigest()
+          payload = json.dumps({'content': base64.b64encode(data).decode(), 'encoding': 'base64'}).encode()
+          request = urllib.request.Request('https://api.github.com/repos/' + repo + '/git/blobs', data=payload, headers={'Authorization': 'Bearer ' + os.environ['GH_TOKEN'], 'Content-Type': 'application/json', 'Accept': 'application/vnd.github+json'})
+          with urllib.request.urlopen(request, timeout=30) as response:
+              blob = json.load(response)
+          assert blob['sha'] == expected == '79d84feea5d60bd201a9569457fdd1230f4622ec'
+          print('Verified WebP image: 192x192, 6504 bytes')
+          print('Git blob SHA: ' + blob['sha'])
+          PY

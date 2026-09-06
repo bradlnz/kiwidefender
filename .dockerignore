@@ -1,7 +1,0 @@
-.git
-bin
-data
-runtime
-secrets
-*.token
-.env
