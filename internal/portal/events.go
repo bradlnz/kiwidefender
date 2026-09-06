@@ -71,6 +71,9 @@ func (e *Events) Poll() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.state.UpdatedAt = time.Now().UTC()
+	// Every poll expires recent observations, including failed opens after log
+	// rotation/removal. Otherwise an unavailable source can retain counts forever.
+	defer func() { e.expire(time.Now().Add(-2 * time.Minute)) }()
 	if e.file == nil {
 		f, err := os.OpenFile(e.path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 		if err != nil {
@@ -125,7 +128,10 @@ func (e *Events) Poll() {
 	} else if cerr != nil {
 		e.state.SourceAvailable = false
 	}
-	cutoff := time.Now().Add(-2 * time.Minute)
+}
+
+// expire is called with e.mu held.
+func (e *Events) expire(cutoff time.Time) {
 	for id, p := range e.processes {
 		if p.at.Before(cutoff) {
 			delete(e.processes, id)

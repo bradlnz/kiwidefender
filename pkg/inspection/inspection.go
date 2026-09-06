@@ -490,11 +490,47 @@ func (i *Inspector) Middleware(next http.Handler) http.Handler {
 			reject(deny(503, "inspection_unavailable"))
 			return
 		}
-		if pending.Outcome != "" {
+		// net/http.ParseForm combines body and query values. Validating each
+		// source independently must not permit conflicting interpretations later.
+		media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if media == "application/x-www-form-urlencoded" && overlappingParameters(r.URL.RawQuery, body) {
+			reject(deny(400, "ambiguous_parameters"))
+			return
+		}
+		if pending.Outcome != "" && result.Outcome != "would_block" {
+			pending.Scanner, pending.SHA256 = result.Scanner, result.SHA256
 			result = pending
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		r.ContentLength = int64(len(body))
 		next.ServeHTTP(w, r)
 	})
+}
+
+// Inputs have already passed individual form validation. Compare decoded names,
+// not raw spellings: x and %78 refer to the same downstream parameter.
+func overlappingParameters(query string, body []byte) bool {
+	if query == "" || len(body) == 0 {
+		return false
+	}
+	q, err := url.ParseQuery(query)
+	if err != nil {
+		return true
+	}
+	for rest := string(body); rest != ""; {
+		var part string
+		part, rest, _ = strings.Cut(rest, "&")
+		if part == "" {
+			continue
+		}
+		name, _, _ := strings.Cut(part, "=")
+		decoded, err := url.QueryUnescape(name)
+		if err != nil {
+			return true
+		}
+		if _, exists := q[decoded]; exists {
+			return true
+		}
+	}
+	return false
 }

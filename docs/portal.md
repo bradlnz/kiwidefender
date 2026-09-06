@@ -142,7 +142,9 @@ No multi-user accounts, SSO, RBAC or multi-tenant/fleet isolation is implemented
 The reader tails `events.jsonl` once per second with an 8-MiB/tick read budget,
 32-KiB record limit, 5,000 recent processes, 2,000 recent containers and 1,000 calls.
 It starts at the last 8 MiB of the active file; it is not a historical query engine.
-Processes/containers expire after two minutes without observations. Rapid log rotation
+Processes/containers expire after two minutes without observations, including when
+the source is missing, inaccessible or rejected as unsafe. Fresh observations remain
+visible until that expiry; unavailable source status is separate from their age. Rapid log rotation
 can skip intermediate segments, and the UI reports truncation/incomplete history.
 Adjusting collector intervals beyond the expiry window makes this view incomplete.
 Portal memory and API payload sizes scale with these configured fixed limits; they

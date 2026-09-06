@@ -1,7 +1,7 @@
 GO ?= go
 VERSION ?= dev
 
-.PHONY: build test smoke resilience docker-test bench check release fuzz smoke-race portal portal-test portal-browser
+.PHONY: build test smoke resilience docker-test bench check release fuzz smoke-race portal portal-test portal-browser node-test
 build:
 	mkdir -p bin
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/kiwidefender ./cmd/kiwidefender
@@ -26,6 +26,8 @@ fuzz:
 	$(GO) test ./internal/procfs -run '^$$' -fuzz '^FuzzParseStat$$' -fuzztime=5s -parallel=2
 	$(GO) test ./internal/procfs -run '^$$' -fuzz '^FuzzContainerID$$' -fuzztime=5s -parallel=2
 	$(GO) test ./internal/portal -run '^$$' -fuzz '^FuzzTrivyImport$$' -fuzztime=5s -parallel=2
+	$(GO) test ./pkg/protection -run '^$$' -fuzz '^FuzzPolicyJSON$$' -fuzztime=5s -parallel=2
+	$(GO) test ./pkg/inspection -run '^$$' -fuzz '^FuzzInspectionNeverPanics$$' -fuzztime=5s -parallel=2
 
 smoke-race:
 	mkdir -p bin
@@ -49,3 +51,6 @@ portal-test: portal
 
 portal-browser: portal
 	python3 scripts/portal_browser.py bin/kiwidefender-portal
+
+node-test:
+	node --test sdks/node/test.mjs sdks/node/*.test.mjs
