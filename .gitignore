@@ -1,0 +1,9 @@
+/bin/
+/data/
+/runtime/
+/secrets/
+*.token
+.env
+*.prof
+coverage.out
+__pycache__/

@@ -1,0 +1,31 @@
+# Linux Engine example. Run: docker compose -f deploy/compose.yaml up --build
+# First create ../data and ../runtime as 0700 directories and ../secrets/token as
+# a 0600 file containing a random token. These bind sources are relative to deploy/.
+# Actual Docker deployment must be validated on the target host.
+services:
+  kiwidefender:
+    build:
+      context: ..
+    image: kiwidefender:local
+    restart: unless-stopped
+    pid: host
+    cgroup: host
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 256m
+    command:
+      - --proc=/host/proc
+      - --listen=
+      - --ingest-socket=/run/kiwidefender/ingest.sock
+      - --data-dir=/var/lib/kiwidefender
+      - --token-file=/run/secrets/token
+    volumes:
+      - /proc:/host/proc:ro
+      # ':ro' DOES NOT make the Docker API read-only. See SECURITY.md.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ../data:/var/lib/kiwidefender
+      - ../runtime:/run/kiwidefender
+      - ../secrets/token:/run/secrets/token:ro
