@@ -61,6 +61,7 @@ type Call struct {
 
 type RecordedCall struct {
 	Call
+	CallKey          string `json:"call_key"`
 	DurationNS       int64  `json:"duration_ns"`
 	MatchedProcess   string `json:"matched_process,omitempty"`
 	MatchedContainer string `json:"matched_container,omitempty"`

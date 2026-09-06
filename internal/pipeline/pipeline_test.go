@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"context"
 	"errors"
 	"github.com/bradlnz/kiwidefender/internal/model"
 	"os"
@@ -26,7 +27,7 @@ func (s *sink) WriteEvent(e model.Event) error {
 func (s *sink) Flush() error { return nil }
 func (s *sink) Close() error { return nil }
 func TestAtomicBoundedBatch(t *testing.T) {
-	p := &Pipeline{queue: make(chan model.Event, 2)}
+	p := &Pipeline{queue: make(chan queuedEvent, 2)}
 	if !p.Batch([]model.Event{{}, {}}) || p.Batch([]model.Event{{}}) {
 		t.Fatal("queue capacity not enforced")
 	}
@@ -172,5 +173,122 @@ func TestRollingRejectsUnsafePaths(t *testing.T) {
 	data, _ := os.ReadFile(target)
 	if string(data) != "do not change" {
 		t.Fatal("target modified")
+	}
+}
+
+type gatedSink struct {
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+	fail    bool
+}
+
+func (s *gatedSink) WriteEvent(model.Event) error { return nil }
+func (s *gatedSink) Flush() error {
+	s.once.Do(func() { close(s.started); <-s.release })
+	if s.fail {
+		return errors.New("fsync failed")
+	}
+	return nil
+}
+func (s *gatedSink) Close() error { return nil }
+func TestSubmitRequiresSuccessfulSync(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		s := &gatedSink{started: make(chan struct{}), release: make(chan struct{}), fail: fail}
+		p, err := New(s, 8, "boot")
+		if err != nil {
+			t.Fatal(err)
+		}
+		result := make(chan error, 1)
+		go func() { result <- p.Submit(context.Background(), []model.Event{{Kind: "call"}}) }()
+		<-s.started
+		select {
+		case <-result:
+			t.Fatal("ack before sync")
+		default:
+		}
+		if p.Stats()["synced"] != 0 {
+			t.Fatal("premature synced metric")
+		}
+		close(s.release)
+		err = <-result
+		if fail && !errors.Is(err, ErrUncertain) {
+			t.Fatal(err)
+		}
+		if !fail && err != nil {
+			t.Fatal(err)
+		}
+		p.Close()
+		<-p.Done()
+		if !fail && p.Stats()["synced"] != 1 {
+			t.Fatal(p.Stats())
+		}
+	}
+}
+func TestSubmitCancellationAfterAdmissionIsUncertain(t *testing.T) {
+	s := &gatedSink{started: make(chan struct{}), release: make(chan struct{})}
+	p, _ := New(s, 8, "boot")
+	ctx, cancel := context.WithCancel(context.Background())
+	result := make(chan error, 1)
+	go func() { result <- p.Submit(ctx, []model.Event{{}}) }()
+	<-s.started
+	cancel()
+	if err := <-result; !errors.Is(err, ErrUncertain) {
+		t.Fatal(err)
+	}
+	close(s.release)
+	p.Close()
+	if err := <-p.Done(); err != nil {
+		t.Fatal(err)
+	}
+	if p.Stats()["synced"] != 1 {
+		t.Fatal("cancel discarded accepted event")
+	}
+}
+func TestSubmitRejectsBeforeAdmission(t *testing.T) {
+	p := &Pipeline{queue: make(chan queuedEvent, 1)}
+	if err := p.Submit(context.Background(), []model.Event{{}, {}}); !errors.Is(err, ErrUnavailable) {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := p.Submit(ctx, []model.Event{{}}); !errors.Is(err, ErrUnavailable) {
+		t.Fatal(err)
+	}
+	if len(p.queue) != 0 {
+		t.Fatal("partially admitted")
+	}
+}
+
+func TestRollingReducedRetentionAndReserve(t *testing.T) {
+	dir := privateDir(t)
+	for _, name := range []string{"events.jsonl.1", "events.jsonl.2", "events.jsonl.3"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("{}\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, err := NewRolling(dir, 1<<20, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	for _, name := range []string{"events.jsonl.2", "events.jsonl.3"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Fatal("retention not enforced", name)
+		}
+	}
+	r.MinFreeBytes = ^uint64(0)
+	if err := r.WriteEvent(model.Event{}); err == nil {
+		t.Fatal("free-space reserve ignored")
+	}
+}
+func TestRollingRejectsOversizedExistingFile(t *testing.T) {
+	dir := privateDir(t)
+	if err := os.WriteFile(filepath.Join(dir, "events.jsonl"), []byte(strings.Repeat("x", 1<<20)+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := NewRolling(dir, 1<<20, 2); err == nil {
+		r.Close()
+		t.Fatal("oversized existing log accepted")
 	}
 }

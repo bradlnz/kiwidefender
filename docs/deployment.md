@@ -1,29 +1,88 @@
-# Deployment
+# Linux deployment
 
-## Native Linux (preferred first validation)
+## Verify the release first
 
-Build with a supported, patched Go toolchain (`make check`). Create a dedicated `kiwidefender` system account/group. Install the binary to `/usr/local/bin/kiwidefender`. Create `/etc/kiwidefender` as a private directory readable by that account and generate `/etc/kiwidefender/token` with at least 32 random characters (for example, `openssl rand -hex 32`). Set the token owner to `kiwidefender` and mode `0600`.
+Use the AMD64 or ARM64 archive from a successful private Actions run. Verify the
+run's source commit and the archive's SHA-256 digest before extracting it, then
+run `sha256sum -c SHA256SUMS` inside the extracted archive. Checksums detect changes;
+they are not signatures. Review `docs/production.md` for the remaining canary and
+signing gates. No installation is performed automatically by CI.
 
-Review and install `deploy/kiwidefender.service` to `/etc/systemd/system/kiwidefender.service`; then run `systemctl daemon-reload` and `systemctl enable --now kiwidefender`. The template requires an existing `docker` group and gives the service that group's socket access. For hosts without Docker, remove `SupplementaryGroups=docker` and append `--docker-socket=` to `ExecStart`. For rootless Docker, configure the correct absolute socket path and its access permissions instead.
+## Native systemd service (Ubuntu/Debian example)
 
-The service manager creates private state/runtime directories. Query local `/readyz` with a bearer token and inspect `/metrics` and the service journal. Missing Docker access is a degraded readiness state, not a reason to disable system security controls blindly. Systemd installation and permission behaviour must be verified on the destination distribution.
-
-## Container example
-
-From the repository root:
+After extracting and verifying the archive, run these steps as an administrator.
+The account/group must be dedicated to this service; adapt paths for your distro.
+Do not regenerate the token during an ordinary binary upgrade.
 
 ```bash
-umask 077
-mkdir -p data runtime secrets
-chmod 700 data runtime secrets
-openssl rand -hex 32 > secrets/token
-docker compose -f deploy/compose.yaml up --build
+sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin kiwidefender
+sudo install -m 0755 kiwidefender /usr/local/bin/kiwidefender
+sudo install -d -m 0750 -o root -g kiwidefender /etc/kiwidefender
+sudo sh -c 'umask 077; openssl rand -hex 32 > /etc/kiwidefender/token'
+sudo chown kiwidefender:kiwidefender /etc/kiwidefender/token
+sudo chmod 0600 /etc/kiwidefender/token
+sudo install -m 0644 deploy/kiwidefender.service /etc/systemd/system/kiwidefender.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now kiwidefender
 ```
 
-This example targets Linux Docker Engine. It uses the host PID/cgroup namespaces and a read-only host procfs bind to observe host/container processes, no network namespace connectivity, a read-only root filesystem, dropped capabilities and no-new-privileges. It intentionally runs as container UID 0 so the supplied root-owned bind sources/socket are accessible; this is not a rootless-hardening claim. Rootless Docker and user-namespace remapping need separate permission testing.
+The template runs without capabilities and creates private state/runtime
+directories. Its safe default disables Docker. The daemon's direct CLI default
+still enables `/var/run/docker.sock`; these are deliberately different defaults.
 
-The process metadata still depends on host procfs/LSM permissions. No `privileged: true` or ptrace capability is requested. The Docker socket is root-equivalent despite its `:ro` mount. Review SECURITY.md before deploying.
+To enable Docker, explicitly review its root-equivalent trust boundary, confirm
+the host has the expected `docker` group, and use `systemctl edit kiwidefender`:
 
-Instrumented applications can use the shared `runtime/ingest.sock` through a narrowly granted group and a separately provisioned token. Change host directory/socket ownership or the container's primary group deliberately to match authorised application UIDs/GIDs; the default root-only example does not grant arbitrary containers access.
+```ini
+[Service]
+SupplementaryGroups=docker
+ExecStart=
+ExecStart=/usr/local/bin/kiwidefender --data-dir=/var/lib/kiwidefender --token-file=/etc/kiwidefender/token --ingest-socket=/run/kiwidefender/ingest.sock --docker-socket=/var/run/docker.sock
+```
 
-The runtime image has no shell. Build-stage image/action tags are not immutable supply-chain pins; pin reviewed digests/commit SHAs in a release-hardening step. No published image or signed release is supplied here. Actual Docker Engine and systemd deployment were not run in the initial development environment.
+Restart the service after changing its groups/arguments. A rootless daemon needs
+its own socket path and permission review. Do not add `privileged` or ptrace
+capabilities merely to suppress procfs read errors. Docker GET-only code is not an
+isolation boundary after compromise; use an independently enforced authorization
+policy/socket proxy for stronger separation.
+
+For readiness, use an authorized local client against `/readyz` or the Unix
+socket. Inspect the journal, proc read-error counters, sample freshness and call
+correlation. A daemon that is running is not necessarily ready. Credential reload
+is supported through `systemctl reload kiwidefender` after atomic token replacement.
+
+## Container deployment
+
+The production Dockerfile packages already-built static binaries into `scratch`
+and defaults to UID/GID 65532. It does not download a compiler/base image.
+Build the binaries first with the pinned compiler:
+
+```bash
+make check
+make release
+docker build -t kiwidefender:local .
+```
+
+The Compose example intentionally enables Docker. Before starting it, provision
+`data` and `runtime` with mode 0700, and `secrets/token` with mode 0600, owned by
+the numeric UID/GID selected for the collector. Ensure `secrets` has trusted,
+non-world-accessible host permissions. Set `DOCKER_GID` to the numeric group owner
+of the actual Docker socket. Then:
+
+```bash
+export KIWIDEFENDER_UID=65532 KIWIDEFENDER_GID=65532
+export DOCKER_GID="$(stat -c %g /var/run/docker.sock)"
+docker compose -f deploy/compose.yaml up --build -d
+```
+
+The example refuses missing bind sources instead of creating root-owned
+directories accidentally. It uses host PID/cgroup namespaces, read-only host
+procfs, no network connectivity, a read-only root filesystem, no capabilities,
+and no-new-privileges. Docker socket access remains powerful even with `:ro`.
+Rootless Docker and user namespace remapping require separate validation.
+
+Trusted instrumented applications can share `/run/kiwidefender/ingest.sock` with
+explicit directory/socket group access and a separately provisioned bearer token.
+Use a shared directory mount, not a bind mount of a single socket inode, so a
+collector restart exposes the replacement socket. Cross-tenant trust isolation
+and native macOS/Windows monitoring are outside this release's scope.

@@ -1,6 +1,7 @@
 package ingest
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
@@ -10,36 +11,92 @@ import (
 	"mime"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
+	"github.com/bradlnz/kiwidefender/internal/localio"
 	"github.com/bradlnz/kiwidefender/internal/model"
+	"github.com/bradlnz/kiwidefender/internal/pipeline"
 	"github.com/bradlnz/kiwidefender/internal/procfs"
 )
 
 type Queue interface {
 	Event(string, any) model.Event
-	Batch([]model.Event) bool
+	Submit(context.Context, []model.Event) error
 }
 
 type Handler struct {
-	queue Queue
-	index *procfs.Index
-	token [32]byte
-	slots chan struct{}
+	queue                                       Queue
+	index                                       *procfs.Index
+	token                                       atomic.Pointer[[32]byte]
+	rateMu                                      sync.Mutex
+	rate, burst, tokens                         float64
+	replenished                                 time.Time
+	unauthorized, limited, persisted, uncertain atomic.Uint64
+	slots                                       chan struct{}
 }
 
 func New(queue Queue, index *procfs.Index, token string) (*Handler, error) {
-	if len(token) < 32 || strings.TrimSpace(token) != token {
-		return nil, errors.New("ingestion token must contain at least 32 characters without surrounding whitespace")
+	h := &Handler{queue: queue, index: index, slots: make(chan struct{}, 8)}
+	if err := h.RotateToken(token); err != nil {
+		return nil, err
 	}
-	return &Handler{queue: queue, index: index, token: sha256.Sum256([]byte(token)), slots: make(chan struct{}, 8)}, nil
+	if err := h.SetRate(1000, 2000); err != nil {
+		return nil, err
+	}
+	return h, nil
 }
+
+// RotateToken swaps the credential atomically; invalid replacements retain the
+// old token. Provision the new credential to trusted producers separately.
+func (h *Handler) RotateToken(token string) error {
+	if !localio.ValidToken(token) {
+		return errors.New("token must be 32..256 printable non-space ASCII characters")
+	}
+	sum := sha256.Sum256([]byte(token))
+	h.token.Store(&sum)
+	return nil
+}
+func (h *Handler) SetRate(rate, burst int) error {
+	if rate < 1 || rate > 1000000 || burst < 64 || burst > 65536 {
+		return errors.New("ingest rate must be 1..1000000 and burst 64..65536")
+	}
+	h.rateMu.Lock()
+	defer h.rateMu.Unlock()
+	h.rate, h.burst, h.tokens, h.replenished = float64(rate), float64(burst), float64(burst), time.Now()
+	return nil
+}
+func (h *Handler) allow(n int) bool {
+	h.rateMu.Lock()
+	defer h.rateMu.Unlock()
+	now := time.Now()
+	h.tokens += now.Sub(h.replenished).Seconds() * h.rate
+	if h.tokens > h.burst {
+		h.tokens = h.burst
+	}
+	h.replenished = now
+	if float64(n) > h.tokens {
+		h.limited.Add(uint64(n))
+		return false
+	}
+	h.tokens -= float64(n)
+	return true
+}
+func (h *Handler) Stats() map[string]uint64 {
+	return map[string]uint64{"unauthorized_requests": h.unauthorized.Load(), "rate_limited_calls": h.limited.Load(),
+		"persisted_calls": h.persisted.Load(), "uncertain_batches": h.uncertain.Load()}
+}
+
 func (h *Handler) Auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		header := r.Header.Get("Authorization")
 		got := sha256.Sum256([]byte(strings.TrimPrefix(header, "Bearer ")))
-		if !strings.HasPrefix(header, "Bearer ") || subtle.ConstantTimeCompare(got[:], h.token[:]) != 1 {
+		if !strings.HasPrefix(header, "Bearer ") || subtle.ConstantTimeCompare(got[:], h.token.Load()[:]) != 1 {
+			h.unauthorized.Add(1)
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
@@ -96,7 +153,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), 400)
 			return
 		}
-		record := model.RecordedCall{Call: call, DurationNS: call.EndedAt.Sub(call.StartedAt).Nanoseconds(), Correlation: "unmatched_self_reported_identity"}
+		call.TraceID, call.SpanID, call.ParentSpanID = strings.ToLower(call.TraceID), strings.ToLower(call.SpanID), strings.ToLower(call.ParentSpanID)
+		record := model.RecordedCall{Call: call, CallKey: call.TraceID + ":" + call.SpanID, DurationNS: call.EndedAt.Sub(call.StartedAt).Nanoseconds(), Correlation: "unmatched_self_reported_identity"}
 		if h.index != nil {
 			if p, ok := h.index.Match(call.Process); ok {
 				record.MatchedProcess, record.MatchedContainer = p.Key, p.ContainerID
@@ -105,14 +163,29 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		events = append(events, h.queue.Event("agent.call", record))
 	}
-	if !h.queue.Batch(events) {
+	if !h.allow(len(events)) {
 		w.Header().Set("Retry-After", "1")
-		http.Error(w, "queue unavailable; no calls accepted", 503)
+		http.Error(w, "call rate limit exceeded; no calls admitted", http.StatusTooManyRequests)
 		return
 	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	if err := h.queue.Submit(ctx, events); err != nil {
+		if errors.Is(err, pipeline.ErrUnavailable) {
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, "queue unavailable; no calls admitted", 503)
+		} else {
+			h.uncertain.Add(1)
+			// Some writes might have succeeded. Do not advertise Retry-After
+			// or claim zero acceptance when the disk outcome is ambiguous.
+			http.Error(w, "persistence outcome unknown; reconcile call_key before retrying", 504)
+		}
+		return
+	}
+	h.persisted.Add(uint64(len(events)))
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
-	json.NewEncoder(w).Encode(map[string]any{"accepted": len(events), "durability": "memory_queue"})
+	json.NewEncoder(w).Encode(map[string]any{"accepted": len(events), "durability": "local_fsync"})
 }
 func validID(id string, bytes int) bool {
 	if len(id) != bytes*2 {

@@ -111,3 +111,32 @@ func BenchmarkParseStat(b *testing.B) {
 		}
 	}
 }
+
+func TestExpiredIndexDoesNotCorrelate(t *testing.T) {
+	id := model.Identity{PID: 1, PIDNamespace: "pid:[1]"}
+	i := &Index{MaxAge: time.Second}
+	i.Replace(map[int]model.Process{1: {Identity: id}})
+	if _, ok := i.Match(id); !ok {
+		t.Fatal("fresh identity missing")
+	}
+	i.mu.Lock()
+	i.updated = time.Now().Add(-time.Hour)
+	i.mu.Unlock()
+	if _, ok := i.Match(id); ok {
+		t.Fatal("stale identity matched")
+	}
+}
+func FuzzParseStat(f *testing.F) {
+	f.Add(statFixture())
+	f.Add("1 (x)) R")
+	f.Fuzz(func(t *testing.T, input string) { _, _ = ParseStat(input, 4096) })
+}
+func FuzzContainerID(f *testing.F) {
+	f.Add("0::/docker/" + strings.Repeat("a", 64))
+	f.Fuzz(func(t *testing.T, input string) {
+		id := ContainerID(input)
+		if id != "" && len(id) != 64 {
+			t.Fatal("invalid ID length")
+		}
+	})
+}

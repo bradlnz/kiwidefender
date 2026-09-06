@@ -4,6 +4,7 @@ package procfs
 
 import (
 	"bufio"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -206,13 +207,18 @@ func (r *Reader) Read(pid int) (model.Process, error) {
 	return p, nil
 }
 
-func (r *Reader) Snapshot() (Snapshot, error) {
+func (r *Reader) Snapshot() (Snapshot, error) { return r.SnapshotContext(context.Background()) }
+
+func (r *Reader) SnapshotContext(ctx context.Context) (Snapshot, error) {
 	s := Snapshot{At: time.Now(), Processes: make(map[int]model.Process), Present: make(map[int]bool)}
 	entries, err := os.ReadDir(r.Root)
 	if err != nil {
 		return s, err
 	}
 	for _, e := range entries {
+		if err := ctx.Err(); err != nil {
+			return s, err
+		}
 		pid, err := strconv.Atoi(e.Name())
 		if err != nil || pid <= 0 || !e.IsDir() {
 			continue
@@ -229,8 +235,10 @@ func (r *Reader) Snapshot() (Snapshot, error) {
 }
 
 type Index struct {
-	mu    sync.RWMutex
-	items map[model.Identity]model.Process
+	MaxAge  time.Duration // configure before use; defaults to 30s
+	updated time.Time
+	mu      sync.RWMutex
+	items   map[model.Identity]model.Process
 }
 
 func (i *Index) Replace(ps map[int]model.Process) {
@@ -242,11 +250,19 @@ func (i *Index) Replace(ps map[int]model.Process) {
 	}
 	i.mu.Lock()
 	i.items = items
+	i.updated = time.Now()
 	i.mu.Unlock()
 }
 func (i *Index) Match(id model.Identity) (model.Process, bool) {
 	i.mu.RLock()
 	defer i.mu.RUnlock()
+	age := i.MaxAge
+	if age <= 0 {
+		age = 30 * time.Second
+	}
+	if time.Since(i.updated) > age {
+		return model.Process{}, false
+	}
 	p, ok := i.items[id]
 	return p, ok
 }

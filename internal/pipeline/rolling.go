@@ -6,10 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/bradlnz/kiwidefender/internal/localio"
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
+	"time"
 
 	"github.com/bradlnz/kiwidefender/internal/model"
 )
@@ -26,6 +30,9 @@ type Rolling struct {
 	size           int64
 	dirty          bool
 	RecoveredBytes int64
+	MinFreeBytes   uint64 // configure before handing ownership to the writer
+	lastSpaceCheck time.Time
+	directory      *os.File
 }
 
 func NewRolling(dir string, maxBytes int64, files int) (*Rolling, error) {
@@ -35,27 +42,27 @@ func NewRolling(dir string, maxBytes int64, files int) (*Rolling, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
-	info, err := os.Lstat(dir)
-	if err != nil {
+	if err := localio.CheckDir(dir, true); err != nil {
 		return nil, err
 	}
-	if !info.IsDir() || info.Mode().Perm()&0077 != 0 {
-		return nil, errors.New("data directory must be a real directory with mode 0700")
-	}
-	lock, err := os.OpenFile(filepath.Join(dir, ".lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
+	lock, err := localio.OpenPrivate(filepath.Join(dir, ".lock"), os.O_CREATE|os.O_RDWR)
 	if err != nil {
 		return nil, err
-	}
-	st, err := lock.Stat()
-	if err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0077 != 0 {
-		lock.Close()
-		return nil, errors.New("storage lock must be a private regular file")
 	}
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		lock.Close()
 		return nil, errors.New("data directory is already in use")
 	}
 	r := &Rolling{dir: dir, maxBytes: maxBytes, files: files, lock: lock}
+	r.directory, err = os.OpenFile(dir, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		r.Close()
+		return nil, err
+	}
+	if err := r.prune(); err != nil {
+		r.Close()
+		return nil, err
+	}
 	if err := r.open(); err != nil {
 		r.Close()
 		return nil, err
@@ -71,7 +78,7 @@ func (r *Rolling) open() error {
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	f, err := os.OpenFile(r.path(), os.O_CREATE|os.O_RDWR|os.O_APPEND|syscall.O_NOFOLLOW, 0600)
+	f, err := localio.OpenPrivate(r.path(), os.O_CREATE|os.O_RDWR|os.O_APPEND)
 	if err != nil {
 		return err
 	}
@@ -82,6 +89,18 @@ func (r *Rolling) open() error {
 	}
 	st, err := f.Stat()
 	if err != nil {
+		f.Close()
+		return err
+	}
+	if st.Size() > r.maxBytes {
+		f.Close()
+		return errors.New("existing log exceeds rotate-bytes; archive it or restore the previous limit")
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := r.directory.Sync(); err != nil {
 		f.Close()
 		return err
 	}
@@ -131,6 +150,9 @@ func (r *Rolling) WriteEvent(e model.Event) error {
 	if r.file == nil {
 		return errors.New("storage is closed")
 	}
+	if err := r.checkSpace(); err != nil {
+		return err
+	}
 	data, err := json.Marshal(e)
 	if err != nil {
 		return fmt.Errorf("encode event: %w", err)
@@ -166,6 +188,10 @@ func (r *Rolling) Flush() error {
 }
 func (r *Rolling) Close() error {
 	err := r.closeFile()
+	if r.directory != nil {
+		err = errors.Join(err, r.directory.Close())
+		r.directory = nil
+	}
 	if r.lock != nil {
 		err = errors.Join(err, r.lock.Close())
 		r.lock = nil
@@ -203,4 +229,55 @@ func (r *Rolling) rotate() error {
 		}
 	}
 	return r.open()
+}
+
+// prune enforces file-count retention even after a configuration reduction.
+// Unknown files are untouched; unsafe or oversized retained segments fail closed.
+func (r *Rolling) prune() error {
+	entries, err := os.ReadDir(r.dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		suffix, ok := strings.CutPrefix(e.Name(), "events.jsonl.")
+		if !ok {
+			continue
+		}
+		n, err := strconv.Atoi(suffix)
+		if err != nil || n < 1 || strconv.Itoa(n) != suffix {
+			continue
+		}
+		path := filepath.Join(r.dir, e.Name())
+		f, err := localio.OpenPrivate(path, os.O_RDONLY)
+		if err != nil {
+			return err
+		}
+		st, err := f.Stat()
+		f.Close()
+		if err != nil {
+			return err
+		}
+		if n >= r.files {
+			if err := os.Remove(path); err != nil {
+				return err
+			}
+		} else if st.Size() > r.maxBytes {
+			return errors.New("retained log exceeds rotate-bytes; archive it or restore the previous limit")
+		}
+	}
+	return r.directory.Sync()
+}
+func (r *Rolling) checkSpace() error {
+	if r.MinFreeBytes == 0 || time.Since(r.lastSpaceCheck) < time.Second {
+		return nil
+	}
+	var st syscall.Statfs_t
+	if err := syscall.Fstatfs(int(r.directory.Fd()), &st); err != nil {
+		return err
+	}
+	if st.Bavail*uint64(st.Bsize) < r.MinFreeBytes {
+		return errors.New("storage free-space reserve reached")
+	}
+	r.lastSpaceCheck = time.Now()
+	return nil
 }

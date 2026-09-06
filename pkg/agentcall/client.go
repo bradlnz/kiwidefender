@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/bradlnz/kiwidefender/internal/ingest"
+	"github.com/bradlnz/kiwidefender/internal/localio"
 	"github.com/bradlnz/kiwidefender/internal/model"
 	"github.com/bradlnz/kiwidefender/internal/procfs"
 	"os"
@@ -36,7 +37,7 @@ type Client struct {
 // New accepts an HTTP loopback endpoint or an absolute Unix socket path.
 // Example: New("http://127.0.0.1:4319", token, ""). No environment proxy is used.
 func New(endpoint, token, unixSocket string) (*Client, error) {
-	if len(token) < 32 || strings.TrimSpace(token) != token {
+	if !localio.ValidToken(token) {
 		return nil, errors.New("invalid ingestion token")
 	}
 	u, err := url.Parse(endpoint)
@@ -65,14 +66,14 @@ func New(endpoint, token, unixSocket string) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Client{http: &http.Client{Transport: transport, Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, endpoint: strings.TrimRight(endpoint, "/") + "/v1/agent-calls", token: token, identity: p.Identity}, nil
+	return &Client{http: &http.Client{Transport: transport, Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, endpoint: strings.TrimRight(endpoint, "/") + "/v1/agent-calls", token: token, identity: p.Identity}, nil
 }
 func (c *Client) Close()             { c.http.CloseIdleConnections() }
 func (c *Client) Identity() Identity { return c.identity }
 
-// Send is synchronous, context-cancellable and limited to three seconds. The
+// Send is synchronous, context-cancellable and limited to eight seconds. The
 // caller owns its buffering/sampling policy; never spawn an unbounded goroutine
-// per event. A successful response means queued in memory, not fsynced to disk.
+// per event. A successful response means synchronized to the local rolling log (subject to retention), not replicated remotely.
 // No automatic retries: a lost HTTP response could otherwise duplicate calls.
 func (c *Client) Send(ctx context.Context, calls ...Call) error {
 	if len(calls) < 1 || len(calls) > 64 {
