@@ -1,0 +1,28 @@
+name: Issue audit source snapshot
+on:
+  push:
+    branches: [chore/issue-audit-source]
+    paths: [.github/workflows/issue-audit-source.yml]
+permissions:
+  contents: read
+jobs:
+  snapshot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          ref: 0e0259e5d248f56af639d611251f67af3d1b5625
+      - name: Export tracked source only
+        run: |
+          mkdir -p /tmp/kiwidefender-audit
+          git archive --format=tar.gz --prefix=kiwidefender/ HEAD > /tmp/kiwidefender-audit/source.tar.gz
+          git rev-parse HEAD > /tmp/kiwidefender-audit/COMMIT
+          cd /tmp/kiwidefender-audit && sha256sum source.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: kiwidefender-audit-source
+          path: /tmp/kiwidefender-audit/*
+          retention-days: 1
+          if-no-files-found: error
