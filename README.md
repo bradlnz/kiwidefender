@@ -1,86 +1,289 @@
-# KiwiDefender
+<p align="center">
+  <img src="assets/kiwidefender-logo.webp" alt="KiwiDefender — a green kiwi guarding a shield with process nodes" width="192" height="192">
+</p>
 
-Linux-first, Go-based monitoring for host processes, Docker containers and explicitly instrumented AI-agent calls. Standard-library-only daemon and Go client. This is a working initial collector, **not** an endpoint prevention product or complete audit system.
+<h1 align="center">KiwiDefender</h1>
 
-## Implemented
+<p align="center">
+  <strong>Know what runs. Understand what your agents do.</strong><br>
+  A Linux-first monitoring agent for host processes, Docker containers, and instrumented AI-agent calls.<br>
+  Built in Go. Local-first telemetry. Metadata, not prompts.
+</p>
 
-| Layer | Collected metadata |
+<p align="center">
+  <img alt="Built in Go" src="https://img.shields.io/badge/built%20with-Go-00ADD8?logo=go&amp;logoColor=white">
+  <img alt="Platform: Linux" src="https://img.shields.io/badge/platform-Linux-162b30">
+  <img alt="Docker monitoring" src="https://img.shields.io/badge/containers-Docker-2496ED">
+  <img alt="Metadata-only collection" src="https://img.shields.io/badge/collection-metadata%20only-65d46e">
+</p>
+
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#agent-instrumentation">Agent instrumentation</a> ·
+  <a href="#docker-and-deployment">Deployment</a> ·
+  <a href="#production-candidate">Production candidate</a> ·
+  <a href="SECURITY.md">Security</a>
+</p>
+
+---
+
+## Why KiwiDefender?
+
+An agent run is more than a model request. It can invoke tools, create child processes,
+and run work inside containers. KiwiDefender brings those observations into a common
+local event stream so you can investigate resource use, call latency, and execution
+relationships without collecting application payloads.
+
+- **Host visibility:** observe processes and parent IDs, CPU, memory, threads, and readable I/O counters.
+- **Container context:** collect Docker inventory, resource counters, and lifecycle/exec event types; associate processes with Docker cgroups where visible.
+- **Agent traces:** instrument agent, model, tool, and MCP calls with trace/span relationships, timing, status, and optional usage metadata.
+
+The daemon and Go client use the standard library only. Bounded queues and a fixed-size
+Docker worker pool limit buffering and concurrency; they are not a claim of zero overhead.
+KiwiDefender observes workloads—it does not block, kill, or remediate them.
+
+> **Project status:** `main` contains the initial collector. The production-hardening
+> candidate, **0.2.0-rc.1**, is on `production/0.2.0-rc.1` in
+> [PR #1](https://github.com/bradlnz/kiwidefender/pull/1). Candidate-only behaviour is
+> identified below; building `main` does not include those changes.
+
+## What it monitors
+
+| Layer | Recorded metadata |
 | --- | --- |
-| Host processes | PID/PPID, name, state, UID where readable, threads, cumulative CPU ticks, interval CPU percentage, RSS/virtual memory, read/write byte counters where readable |
-| Docker | Container identity/name/image/state; CPU, memory, PID and network counters; lifecycle and exec event types; process-to-container matching via Docker cgroups |
-| Agent calls | Agent/model/tool/MCP operation, trace/span/parent IDs, latency, status, error type, optional token counts and retry attempt; best-effort matching to an observed process/container |
+| **Host processes** | PID/PPID, name, state, readable UID, threads, cumulative CPU ticks, interval CPU percentage, RSS/virtual memory, and readable I/O byte counters |
+| **Docker containers** | Container ID/name/image/state; CPU, memory, PID, and network counters; lifecycle/exec event types; best-effort process-to-container association |
+| **Agent calls** | Operation, agent/provider/model/tool labels, trace/span/parent IDs, duration, status, error type, optional token counts, and retry attempt |
 
-The collector reads Linux procfs and a small allowlist of Docker Engine GET endpoints. It never executes a shell or changes/kills a monitored process/container. The API is a **custom JSON API, not OTLP**. Agent calls must be instrumented: OS process visibility alone does not identify model requests, tool semantics or encrypted request content.
+Process identities include start time to distinguish reused PIDs. Call correlation also
+uses boot ID and PID namespace. A match is a lookup of **self-reported identity**, not
+proof that a particular process made the request.
 
-## Build and run on Linux
+## Quick start
 
-Use a currently supported, patched Go toolchain. CI uses Go 1.26.x; the source language baseline is Go 1.23. There are no third-party Go dependencies, so no `go.sum` is needed.
+On Linux, install a supported, patched Go toolchain, Git, Make, Python 3, and OpenSSL.
+The source language baseline is Go 1.23; it is not a recommendation to ship that old
+compiler. Candidate release builds require the exact toolchain in
+[`.go-version`](https://github.com/bradlnz/kiwidefender/blob/production/0.2.0-rc.1/.go-version).
 
-```bash
+```sh
+git clone --branch main git@github.com:bradlnz/kiwidefender.git
+cd kiwidefender
 make check
+
+# Create a private token without replacing an existing one.
 umask 077
 mkdir -p secrets
-openssl rand -hex 32 > secrets/token
-./bin/kiwidefender --token-file=secrets/token --data-dir=./data
+test -e secrets/token || openssl rand -hex 32 > secrets/token
+
+# Start with host process monitoring; no Docker daemon is required.
+./bin/kiwidefender \
+  --token-file=secrets/token \
+  --data-dir=./data \
+  --docker-socket=
 ```
 
-Docker is enabled by default through `/var/run/docker.sock`. On hosts without Docker, add `--docker-socket=`. A rootless daemon can be selected with its absolute Unix socket path. Procfs and Docker socket permissions determine visibility; do not assume an unprivileged account can read every field.
+Leave the collector running. In another terminal, from the repository directory:
 
-The default API binds **only** `127.0.0.1:4319`. Non-loopback TCP listeners are rejected. For instrumented containers, expose a Unix socket in a shared directory instead of making a public listener:
-
-```bash
-install -d -m 0750 runtime
-./bin/kiwidefender --token-file=secrets/token --data-dir=./data \
-  --ingest-socket="$(pwd)/runtime/ingest.sock"
-```
-
-The socket has mode `0660`. Grant only trusted workloads the required directory/socket group access and provision their bearer token separately. A socket mounted into another container retains the host's numeric UID/GID permissions. Do not make it world-writable.
-
-## Instrument an application
-
-```bash
+```sh
 export KIWIDEFENDER_TOKEN="$(cat secrets/token)"
 go run ./examples/instrumented
 ```
 
-For a Unix socket, also set `KIWIDEFENDER_SOCKET` to its absolute path. The example creates an agent span and a child tool span, then sends both. Integrate `pkg/agentcall` around actual model/tool/MCP invocations. Supply token counts from provider usage metadata, not guesses. The SDK's `Send` is synchronous and context-cancellable, with a three-second timeout. Application-side asynchronous queues and automatic framework adapters are not implemented.
+The example reports an agent span and a child tool span. Events are stored in
+`data/events.jsonl`. The default HTTP endpoint is **`127.0.0.1:4319`**;
+non-loopback TCP listeners are rejected. Keep the token out of source control and logs.
 
-`POST /v1/agent-calls` takes `{"calls":[...]}` with bearer authentication. Required call fields: `trace_id` (32 hex characters), `span_id` (16 hex characters), `operation`, `started_at`, `ended_at` (RFC3339), and `status`. Supported operations: `invoke_agent`, `chat`, `execute_tool`, `mcp.request`. Status: `ok`, `error`, `cancelled`. The Go client supplies Linux process identity automatically; non-Go clients can omit it and produce unmatched records. Unknown fields, including prompts and tool arguments, are rejected. Optional labels are limited to 128 bytes and must never contain sensitive content.
+## Agent instrumentation
 
-Each request is limited to 64 calls and 256 KiB. `202` means the entire batch was accepted into an **in-memory queue**, not durably persisted. `503` means no calls from that request were admitted. A lost HTTP response is ambiguous; blind retries may duplicate spans. Process identity is self-reported and explicitly labelled as such, not authenticated OS identity.
+Use [`pkg/agentcall`](pkg/agentcall) around actual agent, model, tool, or MCP invocations.
+[`examples/instrumented/main.go`](examples/instrumented/main.go) is a runnable example:
+`Begin` creates a span and propagates parent context, `Finish` records completion,
+and `Send` submits the batch. Report token usage from provider metadata, not estimates.
 
-## Storage, health and performance
+| Operation | Intended use |
+| --- | --- |
+| `invoke_agent` | An agent run or delegated agent invocation |
+| `chat` | A model request |
+| `execute_tool` | A tool invocation |
+| `mcp.request` | An MCP request |
 
-Events are written to private JSONL files under `--data-dir` (mode `0700`; files `0600`). The default rolling retention is **five files of up to 32 MiB each**, including the active file. Storage is size-based, not a guaranteed number of days. A high process count can shorten retention substantially. Use a dedicated local filesystem; a lock prevents two daemons from writing the same directory. Interrupted final lines are repaired at startup. Lowering retention settings does not delete pre-existing archives beyond the new configured range; review those separately.
+Other languages can send authenticated JSON to **`POST /v1/agent-calls`** with a
+`{"calls":[...]}` body. Required fields are `trace_id` (32 hex characters), `span_id`
+(16 hex characters), `operation`, `started_at`, `ended_at` (RFC3339), and `status`
+(`ok`, `error`, or `cancelled`). See the [event types](internal/model/model.go).
 
-The pipeline admits bounded batches without waiting for disk and tracks rejected events. The single writer buffers output and flushes/fsyncs periodically and on clean shutdown. Queued/buffered events may be lost on crashes. This is not a durable export spool, tamper-evident ledger or tamper-resistant log.
+Requests are limited to **64 calls and 256 KiB**. Unknown fields are rejected, including
+prompts and tool arguments. Labels are limited to 128 bytes; never put secrets in them.
+The Go client is synchronous, context-cancellable, and does not retry automatically.
 
-Defaults: process scan every 2 seconds, Docker stats every 10 seconds, four Docker stats workers, queue capacity 4,096. CPU `100%` denotes one fully used core. No production overhead target has been established; `make bench` currently benchmarks the stat parser only. Tune intervals and retention from measured workload behaviour.
+**Instrumentation is explicit.** OS visibility alone cannot identify encrypted model
+requests or tool semantics. This is a project-specific JSON API, not an OTLP receiver
+or an automatic framework adapter. Integration with KiwiCode is not pre-wired.
 
-| Endpoint | Authentication | Meaning |
-| --- | --- | --- |
-| `GET /healthz` | None, local-only | Storage pipeline has not failed |
-| `GET /readyz` | Bearer | Process collection, queue and enabled Docker collection status; degraded collectors return 503 |
-| `GET /metrics` | Bearer | Prometheus-format queue depth/capacity, accepted/dropped/written events and proc read errors |
+## Docker and deployment
 
-A snapshot can contain partial metadata/read failures even when the collector is ready. Inspect the read-error counter. Written-event metrics count writes to the buffered sink, not individual fsync acknowledgements.
+To enable Docker monitoring, restart the collector with an accessible socket:
 
-## Deployment and tests
-
-`deploy/kiwidefender.service` provides a systemd template; `deploy/compose.yaml` and `Dockerfile` provide a Linux container deployment example. See `docs/deployment.md` and `SECURITY.md` before granting Docker access. Docker socket access is powerful even when the socket bind mount is marked `:ro`.
-
-```bash
-make test       # race detector and go vet
-make smoke      # live procfs + Unix HTTP + persistence, no Docker required
-make bench      # parser microbenchmark, not whole-agent overhead
+```sh
+./bin/kiwidefender \
+  --token-file=secrets/token \
+  --data-dir=./data \
+  --docker-socket=/var/run/docker.sock
 ```
 
-Docker unit/integration tests use a mock Engine API on a real Unix socket. The smoke test exercises a live short-lived process, explicit call correlation, authentication, unknown-field rejection, exclusive storage and clean shutdown. A real Docker Engine and systemd deployment still need validation on the target host.
+Docker is enabled by default unless `--docker-socket=` is supplied. A rootless daemon
+can use its own absolute socket path. The client negotiates Docker API **1.41–1.45**;
+a daemon requiring a newer minimum fails explicitly. Host permissions and cgroup
+visibility determine which processes and metadata can be correlated.
 
-## Known limits and next stages
+For instrumented containers, share a Unix socket instead of exposing an HTTP port:
 
-Polling can miss processes that start and finish between snapshots and does not capture every exec or an exit code. Docker event reconnection is best-effort and emits `docker.stream_gap`; it is not a lossless event history. Containers with unrecognised/hidden Docker cgroup paths remain uncorrelated. Calls from already-exited or not-yet-observed processes can remain unmatched. Docker API negotiation currently supports versions 1.41 through 1.45; daemons requiring a newer minimum fail explicitly.
+```sh
+install -d -m 0750 runtime
+./bin/kiwidefender \
+  --token-file=secrets/token \
+  --data-dir=./data \
+  --listen= \
+  --ingest-socket="$(pwd)/runtime/ingest.sock"
+```
 
-Native macOS/Windows collectors, eBPF lifecycle capture, network flow monitoring, OTLP/framework adapters, detection rules, blocking/remediation, a dashboard, central export and a persistent process/call graph are **not implemented**. Docker Desktop does not make this a native macOS/Windows host monitor.
+Give only trusted workloads the necessary directory/socket group access and provision
+the token separately. The socket uses mode `0660`; clients can set
+`KIWIDEFENDER_SOCKET` to the mounted socket's absolute path when running the example.
 
-Architecture and source references are in `docs/architecture.md`. No open-source licence has been granted in this private repository.
+See the [deployment guide](docs/deployment.md), [systemd unit](deploy/kiwidefender.service),
+and [Compose configuration](deploy/compose.yaml). Review the files on the branch you
+intend to deploy; the candidate includes additional deployment hardening.
+
+> **Docker privilege boundary:** access to the daemon socket can confer control of the
+> host. A `:ro` socket mount does **not** make the Docker API read-only. KiwiDefender's
+> GET-only requests are not a security boundary after compromise. Read [SECURITY.md](SECURITY.md).
+
+## Storage and observability
+
+The collector writes size-rotated JSONL to a private directory (`0700`), with private
+files (`0600`). Default retention is **five files of up to 32 MiB each**, including
+the active file—not a guaranteed number of days. A single writer owns the directory;
+an incomplete final line is repaired on restart.
+
+| Setting | Default |
+| --- | --- |
+| Process sampling | Every 2 seconds |
+| Docker resource sampling | Every 10 seconds, four workers |
+| Event queue | 4,096 events |
+| Local retention | Five × 32 MiB files |
+| API | Loopback HTTP, optional Unix socket; bearer-authenticated ingestion |
+
+CPU `100%` means one fully used core. Measure whole-agent CPU, RSS, scan duration,
+disk rate, and retention on representative workloads before tuning these defaults.
+`make bench` measures the stat parser, not whole-agent performance.
+
+| Endpoint | Authentication | Purpose |
+| --- | --- | --- |
+| `GET /healthz` | None; local-only | Check whether the storage pipeline has failed |
+| `GET /readyz` | Bearer token | Check process, queue, and enabled Docker collectors |
+| `GET /metrics` | Bearer token | Prometheus-format event, queue, and collector metrics |
+
+Readiness can coexist with partial metadata/read failures; inspect read-error counters.
+Queue overload drops best-effort samples and increments the dropped-event count.
+
+### Acknowledgement semantics
+
+| Build | Meaning of agent-call HTTP `202` |
+| --- | --- |
+| `main` — initial collector | Entire batch accepted into memory; not yet guaranteed on disk |
+| `0.2.0-rc.1` candidate | Entire batch passed successful local-file synchronisation |
+
+On `main`, `503` means no calls from that request were admitted. In the candidate,
+queue-admission `503` and rate-limit `429` admit no calls; a post-admission `504` or
+lost response has an **unknown** persistence outcome. Its stable `call_key` supports
+reconciliation, not persistent deduplication or exactly-once delivery. Local fsync is
+not remote replication; retained records still expire. Neither build is a lossless,
+tamper-evident audit log.
+
+Retention changes also differ: `main` leaves archives beyond a reduced file-count
+setting; the candidate removes older numeric archives at startup. The candidate
+rejects a byte limit smaller than an existing retained file rather than truncating it.
+
+## Production candidate
+
+The [candidate branch](https://github.com/bradlnz/kiwidefender/tree/production/0.2.0-rc.1)
+adds disk-synchronised call acknowledgements, crash/stale-socket recovery, stricter
+file checks, a free-space guard, connection/rate limits, token reloads, freshness-aware
+readiness, and additional deployment hardening.
+
+To evaluate it from a clean working tree:
+
+```sh
+git fetch origin
+git switch production/0.2.0-rc.1
+# Install the exact Go version listed in .go-version before packaging.
+make check
+make release
+```
+
+Its CI gates cover race tests, vet, live smoke/recovery, parser fuzzing, a real Docker
+Engine workload, a vulnerability scan, reproducible AMD64/ARM64 archives, and a non-root
+image check. See [Actions](https://github.com/bradlnz/kiwidefender/actions) for actual run
+results rather than treating this README as a live build-status badge.
+
+Artifacts remain private. Checksums and build metadata are **unsigned**; signing,
+representative canary/soak testing, full systemd validation, and native ARM64 execution
+remain rollout gates. Follow the
+[production release contract](https://github.com/bradlnz/kiwidefender/blob/production/0.2.0-rc.1/docs/production.md)
+before deployment. This branch is a release candidate, not a production certification.
+
+## Development
+
+```text
+kiwidefender/
+├── assets/             # KiwiDefender branding
+├── cmd/kiwidefender/    # Daemon entrypoint and lifecycle
+├── internal/           # Procfs, Docker, ingestion, event types, and storage
+├── pkg/agentcall/       # Explicit Go instrumentation client
+├── examples/           # Runnable instrumentation example
+├── scripts/            # Live integration checks
+├── deploy/             # Linux deployment templates
+└── docs/               # Architecture and operational guidance
+```
+
+```sh
+make test          # Race detector and go vet
+make smoke         # Live procfs, Unix HTTP, and persistence checks
+make bench         # Parser microbenchmark
+```
+
+Additional targets on the candidate branch are `make resilience`, `make docker-test`,
+and `make release`. Real-Docker tests require an accessible Docker Engine;
+release packaging requires the pinned compiler and a clean, committed source tree.
+
+## Scope and security
+
+KiwiDefender does not read process command lines, environments, process memory,
+arbitrary file contents, or packet payloads. Docker command strings, labels, arbitrary
+event attributes, and exec-action command suffixes are not persisted. Caller-supplied
+labels can still contain sensitive data: schema restrictions are not a universal
+secret detector.
+
+Process polling misses workloads that start and finish between scans. Docker replay
+is best effort; stream interruptions emit `docker.stream_gap`. Hidden cgroups and
+already-exited or not-yet-observed processes can leave calls unmatched.
+
+Native macOS/Windows collectors, eBPF lifecycle capture, network flow monitoring,
+OTLP/framework adapters, detection/blocking rules, a dashboard, central export, and a
+persistent process/call graph are **not implemented**. Docker Desktop does not make
+this a native macOS/Windows host monitor.
+
+Use the collector only on authorised hosts and workloads. See
+[architecture](docs/architecture.md), [deployment](docs/deployment.md), and
+[security boundaries](SECURITY.md) for the details. Report security concerns privately
+to the repository owner; do not post credentials or raw telemetry in public issues.
+
+---
+
+<p align="center">
+  Part of the Kiwi developer-tool family ·
+  <a href="https://github.com/bradlnz/kiwicode">KiwiCode</a><br>
+  Developed in a private repository. No open-source licence has been granted.
+</p>
