@@ -12,5 +12,5 @@ Gem::Specification.new do |spec|
   spec.require_paths = ['lib']
   # This repository is private. No public registry publication is authorized.
   spec.metadata['allowed_push_host'] = 'https://gems.invalid'
-  spec.add_dependency 'json', '>= 2.7', '< 3'
+  spec.add_dependency 'json', '>= 2.19.2', '< 3'
 end

@@ -39,8 +39,17 @@ module KiwiDefender
       raise ConfigurationError, 'invalid policy size' unless raw.is_a?(String) && raw.bytesize <= MAX_BYTES
       json = raw.dup.force_encoding(Encoding::UTF_8)
       raise ConfigurationError, 'invalid policy encoding' unless json.valid_encoding?
+      # Modern json may construct object_class only after duplicate keys were
+      # collapsed. Always request native rejection; keep UniqueObject as defence
+      # in depth for the development-only legacy parser. Gem installs require a
+      # patched parser, and direct-source loads must not enable the option on the
+      # affected 2.13..2.19.1 interval.
+      version = JSON::VERSION.split('.').map(&:to_i)
+      if (version <=> [2, 13, 0]) >= 0 && (version <=> [2, 19, 2]) < 0
+        raise ConfigurationError, 'upgrade json to a patched supported version'
+      end
       begin
-        parsed = JSON.parse(json, create_additions: false, allow_nan: false,
+        parsed = JSON.parse(json, create_additions: false, allow_nan: false, allow_duplicate_key: false,
                             max_nesting: 17, object_class: UniqueObject)
         tokens = [0]
         p = plain(parsed, 0, tokens)
