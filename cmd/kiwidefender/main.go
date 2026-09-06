@@ -89,6 +89,7 @@ func run() error {
 		return err
 	}
 	store.MinFreeBytes = *minFree
+	recoveredBytes := store.RecoveredBytes // capture before the writer owns the store
 	pipe, err := pipeline.New(store, *queueSize, reader.BootID)
 	if err != nil {
 		store.Close()
@@ -300,7 +301,7 @@ func run() error {
 			}
 		}
 	}()
-	pipe.Emit("agent.started", map[string]any{"version": version, "commit": commit, "proc_clock_ticks_per_second": reader.Hz, "recovered_partial_bytes": store.RecoveredBytes, "process_collection": "polling"})
+	pipe.Emit("agent.started", map[string]any{"version": version, "commit": commit, "proc_clock_ticks_per_second": reader.Hz, "recovered_partial_bytes": recoveredBytes, "process_collection": "polling"})
 	slog.Info("kiwidefender started", "version", version, "listen", *listen, "docker_enabled", *dockerSocket != "")
 	var result error
 	pipeFinished := false

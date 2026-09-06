@@ -1,7 +1,7 @@
 GO ?= go
 VERSION ?= dev
 
-.PHONY: build test smoke resilience docker-test bench check release fuzz
+.PHONY: build test smoke resilience docker-test bench check release fuzz smoke-race
 build:
 	mkdir -p bin
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/kiwidefender ./cmd/kiwidefender
@@ -26,7 +26,13 @@ fuzz:
 	$(GO) test ./internal/procfs -run '^$$' -fuzz '^FuzzParseStat$$' -fuzztime=5s -parallel=2
 	$(GO) test ./internal/procfs -run '^$$' -fuzz '^FuzzContainerID$$' -fuzztime=5s -parallel=2
 
-check: test smoke resilience
+smoke-race:
+	mkdir -p bin
+	CGO_ENABLED=1 $(GO) build -race -o bin/kiwidefender-race ./cmd/kiwidefender
+	python3 scripts/smoke.py bin/kiwidefender-race
+	python3 scripts/resilience.py bin/kiwidefender-race
+
+check: test smoke resilience smoke-race
 
 release:
 	python3 scripts/package.py
