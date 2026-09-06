@@ -43,7 +43,9 @@ and optional AI explanations without giving a browser control of the Docker daem
 Both executables use the Go standard library and embed their assets. There is no
 Node runtime, frontend CDN, mandatory cloud account, or automatic outbound telemetry.
 Bounded queues, fixed worker pools, and limited recent views are design choices—not
-unmeasured claims of zero overhead. KiwiDefender does not block or remediate workloads.
+unmeasured claims of zero overhead. The collector and portal do not block or remediate
+workloads. Separate opt-in protection libraries can reject covered requests/tool calls
+before invoking the downstream handler.
 
 > **Status:** `main` includes the hardened collector and the optional
 > **0.3.0-rc.1 security portal**, merged through
@@ -51,6 +53,22 @@ unmeasured claims of zero overhead. KiwiDefender does not block or remediate wor
 > [PR #3](https://github.com/bradlnz/kiwidefender/pull/3).
 > The portal remains a local, single-admin preview—not a production certification,
 > an internet-facing fleet service, or a deployment to your infrastructure.
+
+## Inline application protection preview
+
+`main` also includes the opt-in libraries from [PR #7](https://github.com/bradlnz/kiwidefender/pull/7):
+Go [`pkg/protection`](pkg/protection) and the private [Node SDK](sdks/node) provide
+local request/tool admission; Go [`pkg/inspection`](pkg/inspection) adds bounded
+payload inspection and a local ClamAV gate. They are not automatically enabled in
+the collector or portal. Follow [integration and policy semantics](docs/inline-protection.md)
+and [payload coverage and limits](docs/payload-inspection.md) before using them.
+
+These are cooperative call-site guards, not kernel-level process prevention or
+complete OWASP coverage. Rails/.NET SDKs, Node payload inspection, a mature CRS
+integration, signed policy distribution, portal decision views and Kubernetes
+integration still require implementation and validation. Track the application
+protection requirements in [Issue #6](https://github.com/bradlnz/kiwidefender/issues/6)
+and Kubernetes work in [Issue #4](https://github.com/bradlnz/kiwidefender/issues/4).
 
 ## Portal preview
 
@@ -322,7 +340,8 @@ make check          # Race tests, vet, collector and portal smoke/recovery
 make portal-test    # Portal authentication, import, triage, vault and restart
 make portal-browser # Playwright browser checks; install tools as documented
 make docker-test    # Real Docker workload and call correlation
-make fuzz           # Bounded parser fuzzing
+make fuzz           # Bounded parser and policy fuzzing
+make node-test      # Node SDK tests, including shared policy and HTTP regressions
 make release        # Pinned-compiler collector + portal AMD64/ARM64 archives
 make bench          # Procfs parser microbenchmark
 ```

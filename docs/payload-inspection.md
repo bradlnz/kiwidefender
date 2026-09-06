@@ -48,7 +48,9 @@ profiles and test legitimate traffic before enforce-mode rollout.
 
 JSON is parsed with a 32-level/4,096-token limit; repeated object keys, invalid UTF-8,
 NULs and malformed/trailing JSON are rejected. Form/query parsing rejects repeated
-parameters and malformed encoding. JSON strings/keys and form names/values are
+parameters and malformed encoding. Form requests also reject decoded parameter
+names present in both URL query and body, even in observe mode, because downstream
+form APIs combine those sources. Disjoint sources retain their original bytes. JSON strings/keys and form names/values are
 examined after parser decoding; at most two additional percent/entity-decoding passes
 are used for heuristic matching. The original body is never rewritten. This is not
 universal canonicalization: downstream extra decoding, custom parsers, Unicode
@@ -157,7 +159,7 @@ are untrusted data, not authority to spawn a process, fetch a URL or access a te
 ## Verification and rollout gates
 
 Run `go test -race -count=1 -cover ./pkg/protection ./pkg/inspection`,
-`go vet ./pkg/protection ./pkg/inspection`, and `node --test sdks/node/test.mjs`.
+`go vet ./pkg/protection ./pkg/inspection`, and `make node-test`.
 Tests cover benign and suspect inputs, decoding, duplicate keys, resource limits,
 actual HTTP handler short-circuiting, unchanged allowed bytes, scanner framing,
 errors/outage/timeouts, and bounded evidence. No executable malware is used.
@@ -185,3 +187,8 @@ portal decision integration. No broad enforcement is activated by merging this c
 - CRS: https://owasp.org/www-project-modsecurity-core-rule-set/
 - ClamAV streaming protocol: https://docs.clamav.net/manual/Usage/ClamdProtocol.html
 - ClamAV scanning/configuration: https://docs.clamav.net/manual/Usage/Scanning.html
+
+In observe mode, a query/path warning cannot erase a body scanner detection or its
+completed no-match evidence. The recorded report retains the body scan status and
+digest; a body detection takes precedence over a query warning. This is still one
+summary report per inspection, not a complete inventory of every matched signal.

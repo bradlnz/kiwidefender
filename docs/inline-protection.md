@@ -82,10 +82,14 @@ retains the existing snapshot. Generation must increase within this process. The
 is **no signature verification, automatic network delivery, persistence of the
 highest generation, or fleet-wide revocation guarantee yet**. Protect policy files
 and activation code independently of untrusted input. Do not expose activation as
-an unauthenticated API or send it from model output. Both parsers use their standard
-JSON semantics for repeated object keys; generate configuration with a trusted
-serializer and do not sign ambiguous documents. A future signed-bundle format must
-specify and enforce a canonical duplicate-free encoding.
+an unauthenticated API or send it from model output. Both parsers reject duplicate
+decoded object keys at every nesting level, including escaped aliases. Policy
+numbers must use plain integer JSON tokens; fractional/exponent spellings are
+rejected consistently, even when JavaScript would round them to an integer.
+Preflight is bounded to 16 nesting levels and 65,536 value/key tokens within the
+existing 256-KiB policy limit. An invalid update preserves the active generation,
+revocations and rate windows. See the [shared raw-JSON cases](../testdata/protection/policy-json.json).
+These checks do not supply signatures or a canonical signing format.
 
 After activation returns, the next decision uses the new generation, without a
 model call, portal lookup, filesystem read or network round-trip. A decision already
@@ -134,7 +138,7 @@ and reviewed process runners remain required for stronger process guarantees.
 ```sh
 go test -race -count=1 -cover ./pkg/protection ./pkg/inspection
 go vet ./pkg/protection ./pkg/inspection
-node --test sdks/node/test.mjs
+make node-test
 ```
 
 Both runtimes run the same 17 decision fixtures. Tests additionally exercise actual
@@ -158,3 +162,8 @@ or independent security review is implied by passing these tests.
 - [ASP.NET Core pipeline order](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/middleware/?view=aspnetcore-10.0)
 
 See [payload inspection and OWASP coverage](payload-inspection.md) for the separate byte-analysis stage and its explicit limits.
+
+HTTP middleware stops admission if the response is already closed, including a
+client disconnect during asynchronous authentication. A normally consumed request
+body is not treated as a disconnect. This prevents new handler invocation in that
+case; it does not cancel an operation that was already admitted.

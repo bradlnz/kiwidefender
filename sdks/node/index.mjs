@@ -2,6 +2,8 @@
  * No cloud requests, provider keys, request-body inspection or global patches.
  * Import locally; this preview package is intentionally unpublished/private.
  */
+import {parsePolicy} from './policy-json.mjs';
+
 const MAX_BYTES = 256 * 1024;
 const id = s => typeof s === 'string' && s.length > 0 && s.length <= 128 && /^[A-Za-z0-9_.:/@-]+$/.test(s);
 const op = s => s === 'http.request' || s === 'tool.call';
@@ -28,7 +30,7 @@ export class Defender {
   activate(json) {
     if (typeof json !== 'string' || Buffer.byteLength(json) > MAX_BYTES) throw Error('invalid policy size');
     let p;
-    try { p = JSON.parse(json); } catch { throw Error('invalid policy JSON'); }
+    try { p = parsePolicy(json); } catch { throw Error('invalid policy JSON'); }
     if (!fields(p, ['version','application','generation','not_before','expires_at','mode','blocked','rules','rate']) ||
         p.version !== 1 || p.application !== this.#application || !integer(p.generation, 1, Number.MAX_SAFE_INTEGER) ||
         !integer(p.not_before, 1, Number.MAX_SAFE_INTEGER) || !integer(p.expires_at, p.not_before + 1, Number.MAX_SAFE_INTEGER) ||
@@ -118,10 +120,10 @@ export class Defender {
   middleware(resolve) {
     if (typeof resolve !== 'function') throw Error('resolver required');
     return async (req, res, next) => {
-      if (req.aborted || res.writableEnded) return;
+      if (req.aborted || res.destroyed || res.writableEnded) return;
       let input;
       try { input = await resolve(req); } catch { reject(res, 401); return; }
-      if (req.aborted || res.writableEnded) return;
+      if (req.aborted || res.destroyed || res.writableEnded) return;
       let d;
       try { d = this.decide({...input, operation:'http.request', action:req.method}); }
       catch { reject(res, 503); return; }
@@ -131,7 +133,7 @@ export class Defender {
   }
 }
 function reject(res, status, retry = 0) {
-  if (res.writableEnded) return;
+  if (res.destroyed || res.writableEnded) return;
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json');
   res.setHeader('Cache-Control', 'no-store');

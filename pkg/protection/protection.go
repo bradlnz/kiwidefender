@@ -134,7 +134,7 @@ func (e *Engine) Activate(data []byte) error {
 		return errors.New("policy too large")
 	}
 	var p Policy
-	if !policyShape(data) {
+	if !validPolicyJSON(data) || !policyShape(data) {
 		return errors.New("invalid policy fields")
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
