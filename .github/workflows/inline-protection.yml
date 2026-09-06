@@ -1,0 +1,53 @@
+name: Inline protection
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: inline-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  go-guard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: .go-version
+          cache: false
+      - run: go test -race -count=1 -cover ./pkg/protection ./pkg/inspection && go vet ./pkg/protection ./pkg/inspection
+  node-guard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['22', '24']
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - run: node --version && node --test sdks/node/test.mjs
+  clamd-integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: .go-version
+          cache: false
+      - name: Install distribution scanner for interoperability test
+        run: sudo apt-get update -qq && sudo apt-get install --no-install-recommends -y clamav-daemon
+      - name: Local scanner and pre-handler blocking with inert test signature
+        run: python3 scripts/clamd_smoke.py

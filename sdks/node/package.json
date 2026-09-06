@@ -1,0 +1,9 @@
+{
+  "name": "kiwidefender-inline-preview",
+  "version": "0.0.0-private",
+  "private": true,
+  "type": "module",
+  "exports": "./index.mjs",
+  "engines": {"node": ">=22"},
+  "scripts": {"test": "node --test test.mjs"}
+}
