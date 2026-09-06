@@ -45,3 +45,15 @@ func TestDuplicateContentTypeRejected(t *testing.T) {
 		t.Fatal(res.StatusCode)
 	}
 }
+
+func TestTextLabelCannotSkipRequiredScanner(t *testing.T) {
+	socket, _ := mockClamd(t, "stream: Test FOUND\x00", false)
+	p := profile()
+	p.ScanBinary = true
+	p.ClamdSocket = socket
+	p.MediaTypes = []string{"application/octet-stream", "text/plain"}
+	i := inspector(t, p)
+	if r := i.Check(context.Background(), []byte("harmless scanner fixture"), "text/plain"); r.Allowed || r.Reason != "scanner_detection" {
+		t.Fatal("text MIME bypassed required scan", r)
+	}
+}

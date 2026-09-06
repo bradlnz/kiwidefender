@@ -31,7 +31,7 @@ type Profile struct {
 	MediaTypes       []string      // JSON, form, text/plain, or explicitly selected binary types.
 	Signals          []string
 	DenySHA256       []string // Administrator-supplied exact hashes; no live threat feed.
-	ScanBinary       bool     // Required for non-text profiles; never silently omitted.
+	ScanBinary       bool     // When set, scan every accepted body, including text types.
 	ClamdSocket      string   // Absolute, trusted local Unix socket; never request-controlled.
 	BlockExecutables bool
 	BlockArchives    bool
@@ -222,10 +222,12 @@ func (i *Inspector) check(ctx context.Context, data []byte, mediaType string) Re
 		if ctx.Err() != nil {
 			return deny(503, "inspection_unavailable")
 		}
-		if pending.Outcome != "" {
-			return pending
+		if !i.p.ScanBinary {
+			if pending.Outcome != "" {
+				return pending
+			}
+			return Report{Allowed: true, Status: 200, Outcome: "no_match", Reason: "no_signal_match", Scanner: "not_requested"}
 		}
-		return Report{Allowed: true, Status: 200, Outcome: "no_match", Reason: "no_signal_match", Scanner: "not_requested"}
 	}
 	if i.scanner == nil {
 		return deny(503, "scanner_required")
@@ -475,7 +477,7 @@ func (i *Inspector) Middleware(next http.Handler) http.Handler {
 			reject(deny(400, "body_length_mismatch"))
 			return
 		}
-		if len(body) > 0 || r.Header.Get("Content-Type") != "" {
+		if len(body) > 0 || r.Header.Get("Content-Type") != "" || i.p.ScanBinary {
 			result = i.check(ctx, body, r.Header.Get("Content-Type"))
 		} else {
 			result = Report{Allowed: true, Status: 200, Outcome: "no_match", Reason: "no_body", Scanner: "not_requested"}
