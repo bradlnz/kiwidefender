@@ -42,10 +42,10 @@ The daemon and Go client use the standard library only. Bounded queues and a fix
 Docker worker pool limit buffering and concurrency; they are not a claim of zero overhead.
 KiwiDefender observes workloads—it does not block, kill, or remediate them.
 
-> **Project status:** `main` contains the initial collector. The production-hardening
-> candidate, **0.2.0-rc.1**, is on `production/0.2.0-rc.1` in
-> [PR #1](https://github.com/bradlnz/kiwidefender/pull/1). Candidate-only behaviour is
-> identified below; building `main` does not include those changes.
+> **Project status:** `main` includes the production-hardening candidate,
+> **0.2.0-rc.1**, merged through [PR #1](https://github.com/bradlnz/kiwidefender/pull/1).
+> It remains a release candidate for Linux canary validation, not a production
+> certification. Follow the [production release contract](docs/production.md) before rollout.
 
 ## What it monitors
 
@@ -63,8 +63,7 @@ proof that a particular process made the request.
 
 On Linux, install a supported, patched Go toolchain, Git, Make, Python 3, and OpenSSL.
 The source language baseline is Go 1.23; it is not a recommendation to ship that old
-compiler. Candidate release builds require the exact toolchain in
-[`.go-version`](https://github.com/bradlnz/kiwidefender/blob/production/0.2.0-rc.1/.go-version).
+compiler. Release builds require the exact toolchain in [`.go-version`](.go-version).
 
 ```sh
 git clone --branch main git@github.com:bradlnz/kiwidefender.git
@@ -153,8 +152,8 @@ the token separately. The socket uses mode `0660`; clients can set
 `KIWIDEFENDER_SOCKET` to the mounted socket's absolute path when running the example.
 
 See the [deployment guide](docs/deployment.md), [systemd unit](deploy/kiwidefender.service),
-and [Compose configuration](deploy/compose.yaml). Review the files on the branch you
-intend to deploy; the candidate includes additional deployment hardening.
+and [Compose configuration](deploy/compose.yaml). Review their permissions and hardening
+settings for the host you intend to deploy on.
 
 > **Docker privilege boundary:** access to the daemon socket can confer control of the
 > host. A `:ro` socket mount does **not** make the Docker API read-only. KiwiDefender's
@@ -190,49 +189,52 @@ Queue overload drops best-effort samples and increments the dropped-event count.
 
 ### Acknowledgement semantics
 
-| Build | Meaning of agent-call HTTP `202` |
+| Response | Meaning on `main` (`0.2.0-rc.1`) |
 | --- | --- |
-| `main` — initial collector | Entire batch accepted into memory; not yet guaranteed on disk |
-| `0.2.0-rc.1` candidate | Entire batch passed successful local-file synchronisation |
+| HTTP `202` | Entire call batch passed successful local-file synchronisation |
+| Queue-admission `503` or rate-limit `429` | No calls from the request were admitted |
+| Post-admission `504`, lost response, or interrupted connection | Persistence outcome is unknown; reconcile before retrying |
 
-On `main`, `503` means no calls from that request were admitted. In the candidate,
-queue-admission `503` and rate-limit `429` admit no calls; a post-admission `504` or
-lost response has an **unknown** persistence outcome. Its stable `call_key` supports
-reconciliation, not persistent deduplication or exactly-once delivery. Local fsync is
-not remote replication; retained records still expire. Neither build is a lossless,
-tamper-evident audit log.
+The stable `call_key` supports reconciliation, not persistent deduplication or exactly-once
+delivery. Batch admission is atomic; physical disk writes are not transactional. Local
+fsync is not remote replication, and retained records still expire. Process/Docker
+samples remain best effort. This is not a lossless, tamper-evident audit log.
 
-Retention changes also differ: `main` leaves archives beyond a reduced file-count
-setting; the candidate removes older numeric archives at startup. The candidate
-rejects a byte limit smaller than an existing retained file rather than truncating it.
+Earlier initial-collector builds acknowledged only admission to memory. Deploy the
+updated binary before relying on disk-synchronised acknowledgements.
+
+Reducing file-count retention removes older numeric archives at startup. A byte limit
+smaller than an existing retained file is rejected rather than truncating that file.
+Review or archive retained logs before reducing storage settings.
 
 ## Production candidate
 
-The [candidate branch](https://github.com/bradlnz/kiwidefender/tree/production/0.2.0-rc.1)
-adds disk-synchronised call acknowledgements, crash/stale-socket recovery, stricter
-file checks, a free-space guard, connection/rate limits, token reloads, freshness-aware
-readiness, and additional deployment hardening.
+The production-hardening changes are now on `main`: disk-synchronised call
+acknowledgements, crash/stale-socket recovery, stricter file checks, a free-space guard,
+connection/rate limits, token reloads, freshness-aware readiness, and additional
+deployment hardening.
 
-To evaluate it from a clean working tree:
+To evaluate the candidate from a clean working tree:
 
 ```sh
 git fetch origin
-git switch production/0.2.0-rc.1
+git switch main
+git pull --ff-only
 # Install the exact Go version listed in .go-version before packaging.
 make check
 make release
 ```
 
-Its CI gates cover race tests, vet, live smoke/recovery, parser fuzzing, a real Docker
+CI gates cover race tests, vet, live smoke/recovery, parser fuzzing, a real Docker
 Engine workload, a vulnerability scan, reproducible AMD64/ARM64 archives, and a non-root
 image check. See [Actions](https://github.com/bradlnz/kiwidefender/actions) for actual run
 results rather than treating this README as a live build-status badge.
 
 Artifacts remain private. Checksums and build metadata are **unsigned**; signing,
 representative canary/soak testing, full systemd validation, and native ARM64 execution
-remain rollout gates. Follow the
-[production release contract](https://github.com/bradlnz/kiwidefender/blob/production/0.2.0-rc.1/docs/production.md)
-before deployment. This branch is a release candidate, not a production certification.
+remain rollout gates. Follow the [production release contract](docs/production.md)
+before deployment. Merging the candidate does not certify it for production or deploy
+it to any host.
 
 ## Development
 
@@ -251,12 +253,14 @@ kiwidefender/
 ```sh
 make test          # Race detector and go vet
 make smoke         # Live procfs, Unix HTTP, and persistence checks
+make resilience    # SIGKILL recovery and token rotation
+make docker-test   # Real Docker workload and call correlation
+make release       # Pinned-toolchain AMD64/ARM64 archives and checksums
 make bench         # Parser microbenchmark
 ```
 
-Additional targets on the candidate branch are `make resilience`, `make docker-test`,
-and `make release`. Real-Docker tests require an accessible Docker Engine;
-release packaging requires the pinned compiler and a clean, committed source tree.
+Real-Docker tests require an accessible Docker Engine; release packaging requires
+the pinned compiler and a clean, committed source tree.
 
 ## Scope and security
 
