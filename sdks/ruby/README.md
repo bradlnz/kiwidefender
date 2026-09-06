@@ -16,7 +16,7 @@ gem 'kiwidefender', path: '../kiwidefender/sdks/ruby'
 
 Use Ruby 3.3 or 3.4 with the integration-test results for Rails 8.1.3.1. Other
 runtimes/frameworks are unverified. The Linux-only runner does not claim native
-Windows/macOS enforcement. The core depends only on Ruby's JSON library; Rails
+Windows/macOS enforcement. The core requires the patched `json` gem (>= 2.19.2, < 3); Rails
 integration loads existing Active Support, Action Controller and Active Job.
 The test Gemfile pins Rails; its transitive dependency resolution is captured by
 CI but is not a signed SDK supply-chain guarantee. Review your application lockfile.
@@ -174,8 +174,14 @@ result = runner.run('renderer.version', input: verified_input)
 The policy needs a `tool.call`/`invoke` allow for `renderer.version` and the user's
 required scope. The command, argv, directory, environment and timeout are fixed by
 trusted startup configuration; a request cannot replace them. No variable arguments
-or arbitrary spawn options are accepted. The runner launches under the application's
-existing identity with no shell, an explicit environment, closed nonstandard file
+or arbitrary spawn options are accepted. Profiles must name a regular native ELF
+executable, not a script or final-component symlink. A bounded preflight rejects
+non-native files before spawn, avoiding Ruby's shell fallback for plain scripts.
+This is only a format check, not integrity verification or race-free execution:
+keep the executable and every parent directory protected against replacement.
+An approved interpreter with fixed arguments still needs a separate security review.
+The runner launches under the application's existing identity with literal argv,
+an explicit environment, closed nonstandard file
 descriptors, null stdin/stdout/stderr, private umask and a separate process group.
 It returns exit/signal status, never captured output. Optional `Cancellation` stops
 before launch or terminates/reaps this runner-owned child on cancellation/timeout.

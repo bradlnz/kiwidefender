@@ -81,8 +81,13 @@ class RailsIntegrationTest < Minitest::Test
     SdkGuardedJob.identities = {'fixture-record' => input}
   end
 
-  def request(method, identity)
-    Rack::MockRequest.new(SdkFixtureApp).request(method, '/reports', 'kiwidefender.test_identity' => identity)
+  def request(method, identity, host: 'example.org')
+    Rack::MockRequest.new(SdkFixtureApp).request(method, '/reports', 'HTTP_HOST' => host, 'kiwidefender.test_identity' => identity)
+  end
+
+  def test_rails_host_authorization_is_not_disabled
+    assert_equal 403, request('GET', input, host: 'unapproved.invalid').status
+    assert_empty SdkReportsController.actions
   end
 
   def test_real_rails_controller_authorization_and_no_action_on_deny

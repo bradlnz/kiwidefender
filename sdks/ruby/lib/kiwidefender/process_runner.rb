@@ -20,7 +20,7 @@ module KiwiDefender
   end
 
   # Fixed command profiles, registered by trusted deployment code. Callers select
-  # a tool ID, never an executable/argv/environment or spawn options. No shell,
+  # a tool ID, never an executable/argv/environment or spawn options. No shell strings,
   # captured output, root broker, global process interception or descendant sandbox.
   # Executable and parent directory integrity remain an OS/deployment obligation.
   class ProcessRunner
@@ -70,6 +70,7 @@ module KiwiDefender
           raise ProcessError, 'process capacity unavailable', cause: nil
         end
         raise ProcessError, 'process cancelled' if cancellation&.cancelled?
+        require_native_executable!(command[:executable])
         # Fixed profile validation precedes admission; there is no caller callback
         # between this decision and spawn, and no arbitrary options are accepted.
         @engine.guard(input, resource: resource) do
@@ -117,6 +118,18 @@ module KiwiDefender
     end
 
     private
+
+    # Ruby may fall back to /bin/sh for a non-binary executable without a
+    # shebang. Do not allow script launch profiles to enter that path. This
+    # bounded ELF identification check is NOT executable integrity verification;
+    # keep the executable and parent directories protected against replacement.
+    def require_native_executable!(path)
+      File.open(path, File::RDONLY | File::NOFOLLOW | File::NONBLOCK) do |file|
+        unless file.stat.file? && file.read(4) == "\x7fELF".b
+          raise ProcessError, 'native executable required'
+        end
+      end
+    end
 
     def text?(value)
       value.is_a?(String) && value.bytesize <= 4096 && !value.include?("\0")
