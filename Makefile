@@ -1,7 +1,7 @@
 GO ?= go
 VERSION ?= dev
 
-.PHONY: build test smoke resilience docker-test bench check release fuzz smoke-race
+.PHONY: build test smoke resilience docker-test bench check release fuzz smoke-race portal portal-test portal-browser
 build:
 	mkdir -p bin
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/kiwidefender ./cmd/kiwidefender
@@ -25,14 +25,27 @@ bench:
 fuzz:
 	$(GO) test ./internal/procfs -run '^$$' -fuzz '^FuzzParseStat$$' -fuzztime=5s -parallel=2
 	$(GO) test ./internal/procfs -run '^$$' -fuzz '^FuzzContainerID$$' -fuzztime=5s -parallel=2
+	$(GO) test ./internal/portal -run '^$$' -fuzz '^FuzzTrivyImport$$' -fuzztime=5s -parallel=2
 
 smoke-race:
 	mkdir -p bin
 	CGO_ENABLED=1 $(GO) build -race -o bin/kiwidefender-race ./cmd/kiwidefender
 	python3 scripts/smoke.py bin/kiwidefender-race
 	python3 scripts/resilience.py bin/kiwidefender-race
+	CGO_ENABLED=1 $(GO) build -race -o bin/kiwidefender-portal-race ./cmd/kiwidefender-portal
+	python3 scripts/portal_smoke.py bin/kiwidefender-portal-race
 
-check: test smoke resilience smoke-race
+check: test smoke resilience smoke-race portal-test
 
 release:
 	python3 scripts/package.py
+
+portal:
+	mkdir -p bin
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/kiwidefender-portal ./cmd/kiwidefender-portal
+
+portal-test: portal
+	python3 scripts/portal_smoke.py bin/kiwidefender-portal
+
+portal-browser: portal
+	python3 scripts/portal_browser.py bin/kiwidefender-portal
