@@ -68,7 +68,10 @@ def main():
                     output.flush()
                     os.fsync(output.fileno())
                 daemon = start()  # must recover the stale socket and partial log tail
-                records = [json.loads(x) for x in (root / "data/events.jsonl").read_text().splitlines()]
+                # A live buffered writer may expose an unfinished final line.
+                # Validate every completed record; only the unterminated tail is ignored.
+                live_data = (root / "data/events.jsonl").read_bytes()
+                records = [json.loads(x) for x in live_data.split(b"\n")[:-1]]
                 assert any(r["kind"] == "agent.call" and r["data"]["span_id"] == call["span_id"] for r in records)
                 newer = secrets.token_hex(32)
                 replacement = root / "token.new"
