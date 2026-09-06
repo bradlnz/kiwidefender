@@ -61,3 +61,7 @@ ruby-test:
 
 rails-test:
 	ruby -I sdks/ruby/lib -I sdks/ruby/test sdks/ruby/integration/rails_test.rb
+
+.PHONY: node-package
+node-package:
+	node scripts/npm_package_smoke.mjs
