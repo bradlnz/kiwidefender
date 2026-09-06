@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>KiwiDefender · Security Console</title><link rel="icon" href="/logo.webp"><link rel="stylesheet" href="/app.css"><script src="/app.js" defer></script></head>
+<body>
+<section id="login" class="login-screen">
+ <form id="login-form" class="login-card"><img src="/logo.webp" width="108" height="108" alt="KiwiDefender kiwi shield"><p class="eyebrow">YOUR LOCAL SECURITY CONSOLE</p><h1>Welcome to KiwiDefender.</h1><p>See what runs. Understand the risks.<br>Your telemetry stays on this machine.</p><label for="admin-token">Administrator token</label><input id="admin-token" type="password" autocomplete="current-password" required maxlength="256" spellcheck="false"><button type="submit" class="primary">Unlock console <span aria-hidden="true">→</span></button><p class="small">Use the separate portal admin token, not your collector token or an AI API key.</p><p id="login-error" class="error" role="alert"></p></form>
+</section>
+<div id="app" hidden>
+ <aside class="sidebar"><a class="brand" href="#overview"><img src="/logo.webp" width="48" height="48" alt=""><span>KiwiDefender<small>SECURITY CONSOLE</small></span></a><div class="workspace"><span class="dot"></span><span>Local workspace<small>Single host · private by default</small></span></div><p class="nav-label">WORKSPACE</p><nav aria-label="Main navigation"><button data-view="overview">Overview <span>01</span></button><button data-view="findings">Findings <span>02</span></button><button data-view="processes">Processes <span>03</span></button><button data-view="containers">Containers <span>04</span></button><button data-view="calls">Agent calls <span>05</span></button><div class="nav-divider"></div><button data-view="settings">AI settings <span>06</span></button><button data-view="audit">Activity log <span>07</span></button></nav><div class="sidebar-foot"><p>Metadata, not prompts.</p><small>Local monitoring + evidence-led review.<br>AI is optional. You stay in control.</small></div></aside>
+ <div class="main-shell"><header class="topbar"><div><span class="crumb">Workspace</span><span class="slash">/</span><strong id="breadcrumb">Overview</strong></div><div class="top-actions"><span id="connection" class="connection">Connecting</span><button id="refresh" class="quiet">Refresh</button><button id="logout" class="quiet">Sign out</button></div></header><main id="content" tabindex="-1"></main><footer>KiwiDefender · Local console preview <span>Scanner evidence ≠ confirmed exploitability</span></footer></div>
+</div>
+<input id="scan-file" type="file" accept="application/json,.json" hidden>
+<div id="toast" role="status" hidden></div>
+<dialog id="detail"><div class="dialog-heading"><p class="eyebrow">FINDING DETAIL</p><button id="close-detail" class="quiet" aria-label="Close finding detail">Close ×</button></div><div id="detail-content"></div></dialog>
+</body></html>

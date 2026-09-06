@@ -6,22 +6,23 @@
 
 <p align="center">
   <strong>Know what runs. Understand what your agents do.</strong><br>
-  A Linux-first monitoring agent for host processes, Docker containers, and instrumented AI-agent calls.<br>
-  Built in Go. Local-first telemetry. Metadata, not prompts.
+  Linux process monitoring, container context, and a local security console.<br>
+  Built in Go. Evidence-led findings. AI assistance on your terms.
 </p>
 
 <p align="center">
   <img alt="Built in Go" src="https://img.shields.io/badge/built%20with-Go-00ADD8?logo=go&amp;logoColor=white">
   <img alt="Platform: Linux" src="https://img.shields.io/badge/platform-Linux-162b30">
   <img alt="Docker monitoring" src="https://img.shields.io/badge/containers-Docker-2496ED">
-  <img alt="Metadata-only collection" src="https://img.shields.io/badge/collection-metadata%20only-65d46e">
+  <img alt="Local security console" src="https://img.shields.io/badge/console-local%20first-65d46e">
 </p>
 
 <p align="center">
-  <a href="#quick-start">Quick start</a> ·
-  <a href="#agent-instrumentation">Agent instrumentation</a> ·
+  <a href="#quick-start">Collector</a> ·
+  <a href="#security-portal">Security portal</a> ·
+  <a href="#agent-instrumentation">Instrumentation</a> ·
   <a href="#docker-and-deployment">Deployment</a> ·
-  <a href="#production-candidate">Production candidate</a> ·
+  <a href="docs/production.md">Release contract</a> ·
   <a href="SECURITY.md">Security</a>
 </p>
 
@@ -29,76 +30,133 @@
 
 ## Why KiwiDefender?
 
-An agent run is more than a model request. It can invoke tools, create child processes,
-and run work inside containers. KiwiDefender brings those observations into a common
-local event stream so you can investigate resource use, call latency, and execution
-relationships without collecting application payloads.
+An agent run can invoke tools, create child processes, and execute work inside
+containers. KiwiDefender makes those observations useful without collecting prompts
+or tool payloads. Its independent local console adds scanner-backed finding review
+and optional AI explanations without giving a browser control of the Docker daemon.
 
-- **Host visibility:** observe processes and parent IDs, CPU, memory, threads, and readable I/O counters.
-- **Container context:** collect Docker inventory, resource counters, and lifecycle/exec event types; associate processes with Docker cgroups where visible.
-- **Agent traces:** instrument agent, model, tool, and MCP calls with trace/span relationships, timing, status, and optional usage metadata.
+- **Observe execution:** process identities, parent relationships, CPU, memory, Docker resource counters, and instrumented agent traces.
+- **Investigate evidence:** import vulnerability reports, inspect affected packages and fixed versions, and record review decisions.
+- **Control AI access:** encrypted provider keys, write-only settings, and explicit confirmation before sending selected finding metadata.
 
-The daemon and Go client use the standard library only. Bounded queues and a fixed-size
-Docker worker pool limit buffering and concurrency; they are not a claim of zero overhead.
-KiwiDefender observes workloads—it does not block, kill, or remediate them.
+Both executables use the Go standard library and embed their assets. There is no
+Node runtime, frontend CDN, mandatory cloud account, or automatic outbound telemetry.
+Bounded queues, fixed worker pools, and limited recent views are design choices—not
+unmeasured claims of zero overhead. KiwiDefender does not block or remediate workloads.
 
-> **Project status:** `main` includes the production-hardening candidate,
-> **0.2.0-rc.1**, merged through [PR #1](https://github.com/bradlnz/kiwidefender/pull/1).
-> It remains a release candidate for Linux canary validation, not a production
-> certification. Follow the [production release contract](docs/production.md) before rollout.
-
-## What it monitors
-
-| Layer | Recorded metadata |
-| --- | --- |
-| **Host processes** | PID/PPID, name, state, readable UID, threads, cumulative CPU ticks, interval CPU percentage, RSS/virtual memory, and readable I/O byte counters |
-| **Docker containers** | Container ID/name/image/state; CPU, memory, PID, and network counters; lifecycle/exec event types; best-effort process-to-container association |
-| **Agent calls** | Operation, agent/provider/model/tool labels, trace/span/parent IDs, duration, status, error type, optional token counts, and retry attempt |
-
-Process identities include start time to distinguish reused PIDs. Call correlation also
-uses boot ID and PID namespace. A match is a lookup of **self-reported identity**, not
-proof that a particular process made the request.
+> **Status:** the `0.2.0-rc.1` collector hardening was merged through
+> [PR #1](https://github.com/bradlnz/kiwidefender/pull/1). The optional portal is the
+> `0.3.0-rc.1` candidate on `feat/local-security-portal`. Use that branch for the
+> portal commands below until its PR is merged. This is a local, single-admin
+> preview, not a production certification or an internet-facing fleet service.
 
 ## Quick start
 
 On Linux, install a supported, patched Go toolchain, Git, Make, Python 3, and OpenSSL.
-The source language baseline is Go 1.23; it is not a recommendation to ship that old
-compiler. Release builds require the exact toolchain in [`.go-version`](.go-version).
+Release packaging requires the exact compiler in [`.go-version`](.go-version).
+The Go 1.23 source-language baseline does not make that old compiler a release choice.
 
 ```sh
-git clone --branch main git@github.com:bradlnz/kiwidefender.git
+git clone --branch feat/local-security-portal git@github.com:bradlnz/kiwidefender.git
 cd kiwidefender
 make check
 
-# Create a private token without replacing an existing one.
 umask 077
 mkdir -p secrets
 test -e secrets/token || openssl rand -hex 32 > secrets/token
 
-# Start with host process monitoring; no Docker daemon is required.
+# Host monitoring first; no Docker daemon is required for this command.
 ./bin/kiwidefender \
   --token-file=secrets/token \
   --data-dir=./data \
   --docker-socket=
 ```
 
-Leave the collector running. In another terminal, from the repository directory:
+Events are written to `data/events.jsonl`. The default collector API is
+`127.0.0.1:4319`. Keep this process running for runtime observations in the portal.
+
+## Security portal
+
+The **separate** `kiwidefender-portal` executable serves a responsive web console on
+`127.0.0.1:4320`. It reads recent collector JSONL; it does not need Docker socket
+access and does not execute a scanner, shell, tool, or remediation command.
+
+| View | What you can do |
+| --- | --- |
+| **Overview** | See unresolved scanner findings, recently observed processes/containers, and telemetry freshness |
+| **Findings** | Import Trivy JSON; filter/search; inspect severity, affected packages, installed/fixed versions, and source advisories; persist manual triage |
+| **Processes / Containers** | Browse a bounded recent view of the collector's actual observations |
+| **Agent calls** | Review instrumented operations, latency, status, and self-reported process correlation |
+| **AI settings** | Configure OpenAI/Anthropic keys and model IDs; enable, test access, replace, or delete local credentials |
+| **Activity log** | Review the latest administrative changes and outbound AI request intents |
+
+In another terminal, from the repository directory:
+
+```sh
+make portal
+umask 077
+mkdir -p portal-secrets
+chmod 700 portal-secrets
+# First-time provisioning only; these commands refuse to replace existing files.
+(set -C; openssl rand -hex 32 > portal-secrets/admin.token)
+(set -C; openssl rand -hex 32 > portal-secrets/master.key)
+
+./bin/kiwidefender-portal \
+  --events-dir=./data \
+  --state-dir=./portal-data \
+  --admin-token-file=./portal-secrets/admin.token \
+  --master-key-file=./portal-secrets/master.key
+```
+
+Open `http://127.0.0.1:4320` and enter the portal admin token. The admin token,
+encryption master key, collector token, and provider API keys are separate secrets.
+Do not share them in issues or commit them. Back up the master key separately from
+portal state; overwriting or losing it prevents decryption of stored provider keys.
+
+### Findings are evidence, not guesses
+
+Use an independently installed scanner to generate a report, then choose
+**Findings → Import scan**:
+
+```sh
+trivy image --scanners vuln --format json --output report.json IMAGE_REFERENCE
+```
+
+Replace `IMAGE_REFERENCE` with a workload you are authorised to scan. The portal
+imports Trivy schema-2 vulnerability JSON; **it does not automatically discover CVEs
+from process names or run scheduled scans**. Empty coverage is shown as not scanned,
+not an all-clear. Severity and versions come from the report; exploitability and
+remediation need review. Operator statuses do not verify that a fix was applied.
+
+### AI keys stay server-side
+
+Provider keys are encrypted at rest using AES-256-GCM under the separately provisioned
+master key. Saved keys are never returned by the settings API or put in browser
+storage. Saving a key makes no provider request. Optional model-access tests and
+finding explanations require explicit confirmation and an enabled provider.
+
+Before requesting an explanation, the console previews the selected advisory ID,
+package name, installed/fixed versions, severity and severity source. Only those
+finding fields are sent; raw reports, artifact paths, event logs and other keys are
+excluded. AI output is unverified plain-text advice: it does not modify evidence or
+execute actions. Provider charges and retention policies can apply.
+
+Read the [portal setup and security contract](docs/portal.md) for session/CSRF/origin
+controls, local TLS, SSH forwarding, limits, key custody, and validation requirements.
+Do not expose this single-admin console through a public proxy.
+
+## Agent instrumentation
+
+In a separate terminal, send the runnable agent/tool example to the collector:
 
 ```sh
 export KIWIDEFENDER_TOKEN="$(cat secrets/token)"
 go run ./examples/instrumented
 ```
 
-The example reports an agent span and a child tool span. Events are stored in
-`data/events.jsonl`. The default HTTP endpoint is **`127.0.0.1:4319`**;
-non-loopback TCP listeners are rejected. Keep the token out of source control and logs.
-
-## Agent instrumentation
-
-Use [`pkg/agentcall`](pkg/agentcall) around actual agent, model, tool, or MCP invocations.
-[`examples/instrumented/main.go`](examples/instrumented/main.go) is a runnable example:
-`Begin` creates a span and propagates parent context, `Finish` records completion,
-and `Send` submits the batch. Report token usage from provider metadata, not estimates.
+Use [`pkg/agentcall`](pkg/agentcall) around real application operations. `Begin`
+propagates trace/parent context, `Finish` records completion, and `Send` submits calls.
+Report token counts from provider usage metadata, not estimates.
 
 | Operation | Intended use |
 | --- | --- |
@@ -107,182 +165,150 @@ and `Send` submits the batch. Report token usage from provider metadata, not est
 | `execute_tool` | A tool invocation |
 | `mcp.request` | An MCP request |
 
-Other languages can send authenticated JSON to **`POST /v1/agent-calls`** with a
+Other languages can POST authenticated JSON to `/v1/agent-calls` with a
 `{"calls":[...]}` body. Required fields are `trace_id` (32 hex characters), `span_id`
 (16 hex characters), `operation`, `started_at`, `ended_at` (RFC3339), and `status`
-(`ok`, `error`, or `cancelled`). See the [event types](internal/model/model.go).
+(`ok`, `error`, `cancelled`). See [event types](internal/model/model.go).
+Requests are limited to 64 calls and 256 KiB. Unknown fields are rejected, including
+prompts and tool arguments. Keep secrets out of caller-supplied labels.
 
-Requests are limited to **64 calls and 256 KiB**. Unknown fields are rejected, including
-prompts and tool arguments. Labels are limited to 128 bytes; never put secrets in them.
-The Go client is synchronous, context-cancellable, and does not retry automatically.
-
-**Instrumentation is explicit.** OS visibility alone cannot identify encrypted model
-requests or tool semantics. This is a project-specific JSON API, not an OTLP receiver
-or an automatic framework adapter. Integration with KiwiCode is not pre-wired.
+Instrumentation is explicit. OS observations do not reveal encrypted model request
+semantics. This is a custom JSON API, not OTLP or automatic framework instrumentation.
+KiwiCode integration is not pre-wired. Correlation uses self-reported boot ID, PID
+namespace, PID, and start time; it is not authenticated caller identity.
 
 ## Docker and deployment
 
-To enable Docker monitoring, restart the collector with an accessible socket:
+Enable Docker monitoring by starting the collector with an accessible Unix socket:
 
 ```sh
-./bin/kiwidefender \
-  --token-file=secrets/token \
-  --data-dir=./data \
+./bin/kiwidefender --token-file=secrets/token --data-dir=./data \
   --docker-socket=/var/run/docker.sock
 ```
 
 Docker is enabled by default unless `--docker-socket=` is supplied. A rootless daemon
-can use its own absolute socket path. The client negotiates Docker API **1.41–1.45**;
-a daemon requiring a newer minimum fails explicitly. Host permissions and cgroup
-visibility determine which processes and metadata can be correlated.
+can use its own absolute socket path. The client negotiates API 1.41–1.45; daemons
+requiring a newer minimum fail explicitly. Procfs permissions and cgroup visibility
+limit which fields/processes can be observed and correlated.
 
-For instrumented containers, share a Unix socket instead of exposing an HTTP port:
+For instrumented containers, share a narrowly permissioned ingestion Unix socket:
 
 ```sh
 install -d -m 0750 runtime
-./bin/kiwidefender \
-  --token-file=secrets/token \
-  --data-dir=./data \
-  --listen= \
+./bin/kiwidefender --token-file=secrets/token --data-dir=./data --listen= \
   --ingest-socket="$(pwd)/runtime/ingest.sock"
 ```
 
-Give only trusted workloads the necessary directory/socket group access and provision
-the token separately. The socket uses mode `0660`; clients can set
-`KIWIDEFENDER_SOCKET` to the mounted socket's absolute path when running the example.
+The socket is 0660. Grant trusted workloads appropriate directory/socket group access
+and provision their token separately. Set `KIWIDEFENDER_SOCKET` to the mounted path
+when running the example. Non-loopback collector and portal TCP binds are rejected.
 
-See the [deployment guide](docs/deployment.md), [systemd unit](deploy/kiwidefender.service),
-and [Compose configuration](deploy/compose.yaml). Review their permissions and hardening
-settings for the host you intend to deploy on.
+See the [collector deployment guide](docs/deployment.md),
+[collector systemd unit](deploy/kiwidefender.service),
+[collector Compose example](deploy/compose.yaml), and
+[portal systemd template](deploy/kiwidefender-portal.service). The portal template
+shares the collector UID to read 0600 logs; this is not strong process isolation.
+Review host permissions, namespace behaviour, and service hardening before use.
 
-> **Docker privilege boundary:** access to the daemon socket can confer control of the
-> host. A `:ro` socket mount does **not** make the Docker API read-only. KiwiDefender's
-> GET-only requests are not a security boundary after compromise. Read [SECURITY.md](SECURITY.md).
+> Access to the Docker socket can confer host control. A `:ro` socket mount does
+> **not** make the Docker API read-only. GET-only client code is not a security
+> boundary after compromise. Do not grant the portal unnecessary Docker permissions.
 
 ## Storage and observability
 
-The collector writes size-rotated JSONL to a private directory (`0700`), with private
-files (`0600`). Default retention is **five files of up to 32 MiB each**, including
-the active file—not a guaranteed number of days. A single writer owns the directory;
-an incomplete final line is repaired on restart.
+Collector JSONL uses private directories (0700), private files (0600), exclusive
+writers, incomplete-tail recovery, and size-based rotation. Retention is not measured
+in days. Portal findings/triage and encrypted keys live in a separate state directory.
 
-| Setting | Default |
+| Collector setting | Default |
 | --- | --- |
 | Process sampling | Every 2 seconds |
-| Docker resource sampling | Every 10 seconds, four workers |
+| Docker statistics | Every 10 seconds; four workers |
 | Event queue | 4,096 events |
-| Local retention | Five × 32 MiB files |
-| API | Loopback HTTP, optional Unix socket; bearer-authenticated ingestion |
+| Retention | Five files of up to 32 MiB each |
+| Ingestion | Loopback HTTP or Unix socket; bearer token |
 
-CPU `100%` means one fully used core. Measure whole-agent CPU, RSS, scan duration,
-disk rate, and retention on representative workloads before tuning these defaults.
-`make bench` measures the stat parser, not whole-agent performance.
+CPU 100% means one fully used core. Tune from measured CPU/RSS, scan duration, disk
+rate and retention on representative workloads. `make bench` is a parser benchmark,
+not whole-agent performance evidence. Portal views are bounded recent windows, not
+a complete history; missing/stale telemetry and truncation are surfaced explicitly.
 
-| Endpoint | Authentication | Purpose |
+| Collector endpoint | Access | Meaning |
 | --- | --- | --- |
-| `GET /healthz` | None; local-only | Check whether the storage pipeline has failed |
-| `GET /readyz` | Bearer token | Check process, queue, and enabled Docker collectors |
-| `GET /metrics` | Bearer token | Prometheus-format event, queue, and collector metrics |
+| `GET /healthz` | Local; no token | Storage pipeline has not failed |
+| `GET /readyz` | Bearer token | Queue and enabled collector readiness |
+| `GET /metrics` | Bearer token | Queue, written/synced/dropped records and collector metrics |
 
-Readiness can coexist with partial metadata/read failures; inspect read-error counters.
-Queue overload drops best-effort samples and increments the dropped-event count.
+A ready collector may still have partial metadata/read failures. Inspect counters.
+Best-effort process/Docker samples can be dropped under overload or lost on a crash.
 
-### Acknowledgement semantics
+### Call acknowledgements
 
-| Response | Meaning on `main` (`0.2.0-rc.1`) |
-| --- | --- |
-| HTTP `202` | Entire call batch passed successful local-file synchronisation |
-| Queue-admission `503` or rate-limit `429` | No calls from the request were admitted |
-| Post-admission `504`, lost response, or interrupted connection | Persistence outcome is unknown; reconcile before retrying |
+HTTP `202` confirms the entire call batch passed successful local-file synchronisation.
+Admission `503` and rate-limit `429` admit no calls. A post-admission `504`, lost
+response or interrupted connection has an unknown persistence outcome. Reconcile
+`call_key = trace_id:span_id` before retrying; persistent deduplication is not provided.
 
-The stable `call_key` supports reconciliation, not persistent deduplication or exactly-once
-delivery. Batch admission is atomic; physical disk writes are not transactional. Local
-fsync is not remote replication, and retained records still expire. Process/Docker
-samples remain best effort. This is not a lossless, tamper-evident audit log.
+Physical writes are not transactional, local fsync is not replication, and retained
+records eventually expire. Earlier initial builds acknowledged memory only. Reduced
+file-count retention deletes older numeric archives; reducing byte limits below an
+existing retained file size fails startup rather than truncating the file.
 
-Earlier initial-collector builds acknowledged only admission to memory. Deploy the
-updated binary before relying on disk-synchronised acknowledgements.
-
-Reducing file-count retention removes older numeric archives at startup. A byte limit
-smaller than an existing retained file is rejected rather than truncating that file.
-Review or archive retained logs before reducing storage settings.
-
-## Production candidate
-
-The production-hardening changes are now on `main`: disk-synchronised call
-acknowledgements, crash/stale-socket recovery, stricter file checks, a free-space guard,
-connection/rate limits, token reloads, freshness-aware readiness, and additional
-deployment hardening.
-
-To evaluate the candidate from a clean working tree:
-
-```sh
-git fetch origin
-git switch main
-git pull --ff-only
-# Install the exact Go version listed in .go-version before packaging.
-make check
-make release
-```
-
-CI gates cover race tests, vet, live smoke/recovery, parser fuzzing, a real Docker
-Engine workload, a vulnerability scan, reproducible AMD64/ARM64 archives, and a non-root
-image check. See [Actions](https://github.com/bradlnz/kiwidefender/actions) for actual run
-results rather than treating this README as a live build-status badge.
-
-Artifacts remain private. Checksums and build metadata are **unsigned**; signing,
-representative canary/soak testing, full systemd validation, and native ARM64 execution
-remain rollout gates. Follow the [production release contract](docs/production.md)
-before deployment. Merging the candidate does not certify it for production or deploy
-it to any host.
-
-## Development
+## Development and releases
 
 ```text
 kiwidefender/
-├── assets/             # KiwiDefender branding
-├── cmd/kiwidefender/    # Daemon entrypoint and lifecycle
-├── internal/           # Procfs, Docker, ingestion, event types, and storage
-├── pkg/agentcall/       # Explicit Go instrumentation client
-├── examples/           # Runnable instrumentation example
-├── scripts/            # Live integration checks
-├── deploy/             # Linux deployment templates
-└── docs/               # Architecture and operational guidance
+├── assets/                    # Shared kiwi shield branding
+├── cmd/kiwidefender/           # Collector
+├── cmd/kiwidefender-portal/    # Optional local console
+├── internal/portal/            # Findings, encrypted settings, API and embedded UI
+├── internal/                   # Procfs, Docker, ingestion and local storage
+├── pkg/agentcall/              # Explicit Go instrumentation
+├── scripts/                    # Live/API/browser integration checks
+├── deploy/                     # Linux deployment templates
+└── docs/                       # Architecture, portal and release contracts
 ```
 
 ```sh
-make test          # Race detector and go vet
-make smoke         # Live procfs, Unix HTTP, and persistence checks
-make resilience    # SIGKILL recovery and token rotation
-make docker-test   # Real Docker workload and call correlation
-make release       # Pinned-toolchain AMD64/ARM64 archives and checksums
-make bench         # Parser microbenchmark
+make check          # Race tests, vet, collector and portal smoke/recovery
+make portal-test    # Portal authentication, import, triage, vault and restart
+make portal-browser # Playwright browser checks; install tools as documented
+make docker-test    # Real Docker workload and call correlation
+make fuzz           # Bounded parser fuzzing
+make release        # Pinned-compiler collector + portal AMD64/ARM64 archives
+make bench          # Procfs parser microbenchmark
 ```
 
-Real-Docker tests require an accessible Docker Engine; release packaging requires
-the pinned compiler and a clean, committed source tree.
+CI gates include both Go toolchains, live recovery, real Docker integration,
+`govulncheck`, desktop/mobile portal checks, and deterministic release packaging.
+Consult [Actions](https://github.com/bradlnz/kiwidefender/actions) for actual run results.
+No live AI-provider credentials are used by tests. Release packaging requires a clean,
+committed tree and the pinned compiler. The runtime image remains collector-only;
+the portal is supplied as a separate native binary.
+
+Artifacts remain private and unsigned. Target-host canary/soak tests, full systemd
+validation, live provider-account verification, signing and native ARM64 execution
+remain rollout gates. See the [release contract](docs/production.md).
 
 ## Scope and security
 
-KiwiDefender does not read process command lines, environments, process memory,
-arbitrary file contents, or packet payloads. Docker command strings, labels, arbitrary
-event attributes, and exec-action command suffixes are not persisted. Caller-supplied
-labels can still contain sensitive data: schema restrictions are not a universal
-secret detector.
+The collector does not read process command lines, environments, memory or packet
+payloads. Arbitrary Docker fields and command suffixes are not persisted. Metadata
+labels can still contain sensitive content; this is not universal secret detection.
+The portal only sends approved finding fields to a provider on explicit request.
 
-Process polling misses workloads that start and finish between scans. Docker replay
-is best effort; stream interruptions emit `docker.stream_gap`. Hidden cgroups and
-already-exited or not-yet-observed processes can leave calls unmatched.
+Process polling misses workloads that live entirely between scans. Docker replay is
+best effort; hidden cgroups or short-lived processes may leave calls unmatched. The
+portal's imported reports are not independently attested or automatically rescanned.
 
-Native macOS/Windows collectors, eBPF lifecycle capture, network flow monitoring,
-OTLP/framework adapters, detection/blocking rules, a dashboard, central export, and a
-persistent process/call graph are **not implemented**. Docker Desktop does not make
-this a native macOS/Windows host monitor.
+Native macOS/Windows collection, eBPF lifecycle capture, network flow monitoring,
+OTLP adapters, automatic remediation, fleet management, SSO/RBAC, automatic scan
+scheduling, central export, and a persistent process/call graph are not implemented.
+Docker Desktop does not make this a native macOS/Windows host monitor.
 
-Use the collector only on authorised hosts and workloads. See
-[architecture](docs/architecture.md), [deployment](docs/deployment.md), and
-[security boundaries](SECURITY.md) for the details. Report security concerns privately
-to the repository owner; do not post credentials or raw telemetry in public issues.
+Operate only on authorised workloads. Read [architecture](docs/architecture.md),
+[portal security](docs/portal.md), and [SECURITY.md](SECURITY.md). Report concerns
+privately to the repository owner; do not post keys or raw telemetry in public issues.
 
 ---
 

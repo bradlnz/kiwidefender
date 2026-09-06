@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Live, offline portal integration test. All keys/reports are synthetic fixtures."""
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import subprocess
+import sys
+import tempfile
+import time
+
+
+class PortalHarness:
+    def __init__(self, binary):
+        self.temp = tempfile.TemporaryDirectory(prefix="kdf-portal-")
+        self.root = Path(self.temp.name)
+        self.secrets = self.root / "secrets"
+        self.secrets.mkdir(mode=0o700)
+        self.admin = secrets.token_hex(32)
+        for name, value in (("admin", self.admin), ("master", secrets.token_hex(32))):
+            path = self.secrets / name
+            path.write_text(value + "\n")
+            path.chmod(0o600)
+        self.events = self.root / "events"
+        self.events.mkdir(mode=0o700)
+        self.log = (self.root / "stderr").open("w+")
+        self.command = [str(Path(binary).resolve()), "--listen=127.0.0.1:0",
+                        f"--state-dir={self.root / 'state'}", f"--events-dir={self.events}",
+                        f"--admin-token-file={self.secrets / 'admin'}",
+                        f"--master-key-file={self.secrets / 'master'}"]
+        self.process = None
+        self.cookie = ""
+        self.csrf = ""
+        self.start()
+
+    def start(self):
+        self.log.seek(0)
+        self.log.truncate()
+        self.process = subprocess.Popen(self.command, stdout=self.log, stderr=self.log)
+        for _ in range(150):
+            if self.process.poll() is not None:
+                self.log.seek(0)
+                raise RuntimeError(self.log.read())
+            self.log.seek(0)
+            match = re.search(r"origin=(http://127\.0\.0\.1:(\d+))", self.log.read())
+            if match:
+                self.origin, self.port = match.group(1), int(match.group(2))
+                return
+            time.sleep(0.05)
+        raise AssertionError("portal never started")
+
+    def stop(self, kill=False):
+        if self.process and self.process.poll() is None:
+            (self.process.kill if kill else self.process.terminate)()
+            result = self.process.wait(timeout=10)
+            assert result == (-9 if kill else 0), result
+
+    def request(self, method, path, data=None, auth=True, origin=None):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        headers = {"Content-Type": "application/json", "Origin": origin or self.origin}
+        if auth:
+            headers.update({"Cookie": self.cookie, "X-Kiwi-CSRF": self.csrf})
+        try:
+            connection.request(method, path, json.dumps(data) if data is not None else None, headers)
+            response = connection.getresponse()
+            return response.status, response.read(), dict(response.getheaders())
+        finally:
+            connection.close()
+
+    def login(self):
+        status, body, headers = self.request("POST", "/api/login", {"token": self.admin}, auth=False)
+        assert status == 200, (status, body)
+        self.cookie = headers["Set-Cookie"].split(";", 1)[0]
+        self.csrf = json.loads(body)["csrf"]
+
+    def close(self):
+        self.stop()
+        self.log.close()
+        self.temp.cleanup()
+
+
+def fixture():
+    return {"SchemaVersion": 2, "ArtifactName": "TEST FIXTURE — not a deployed image",
+            "ArtifactType": "container_image", "Results": [{"Target": "fixture-os",
+                "Vulnerabilities": [{"VulnerabilityID": "TEST-ADVISORY-001", "PkgName": "example-package",
+                    "InstalledVersion": "1.0", "FixedVersion": "1.1", "Severity": "HIGH",
+                    "Title": "<img src=x onerror=window.pwned=true>",
+                    "Description": "SECRET-DESCRIPTION-MUST-NOT-PERSIST"}],
+                "Secrets": [{"Match": "SECRET-MATCH-MUST-NOT-PERSIST"}]}]}
+
+
+def main():
+    binary = sys.argv[1] if len(sys.argv) > 1 else "bin/kiwidefender-portal"
+    h = PortalHarness(binary)
+    try:
+        assert h.request("GET", "/api/overview", auth=False)[0] == 401
+        h.login()
+        assert h.request("POST", "/api/providers", {}, origin="https://attacker.invalid")[0] == 403
+        assert h.request("POST", "/api/scans", fixture())[0] == 200
+        key = secrets.token_hex(32)
+        assert h.request("POST", "/api/providers", {"id": "openai", "key": key, "model": "test-model", "enabled": False})[0] == 200
+        status, body, _ = h.request("GET", "/api/overview")
+        result = json.loads(body)
+        assert status == 200 and len(result["findings"]) == 1
+        assert key.encode() not in body and b"SECRET-" not in body
+        assert h.request("POST", "/api/findings/triage", {"id": result["findings"][0]["id"], "status": "investigating"})[0] == 200
+        assert h.request("POST", "/api/findings/explain", {"provider": "openai", "finding_id": result["findings"][0]["id"], "consent": False})[0] == 400
+        for file in (h.root / "state").iterdir():
+            if file.is_file():
+                assert key.encode() not in file.read_bytes()
+                assert file.stat().st_mode & 0o777 == 0o600
+        old_cookie = h.cookie
+        h.stop(kill=True)
+        h.start()
+        h.cookie = old_cookie
+        assert h.request("GET", "/api/overview")[0] == 401
+        h.login()
+        result = json.loads(h.request("GET", "/api/overview")[1])
+        assert result["findings"][0]["status"] == "investigating"
+        assert result["providers"][0]["configured"]
+        assert h.request("POST", "/api/providers", {"id": "openai", "remove": True})[0] == 200
+        assert h.request("POST", "/api/logout", {})[0] == 200
+        assert h.request("GET", "/api/overview")[0] == 401
+        print("PASS: live portal auth/CSRF, report import, triage, key redaction/encryption, SIGKILL persistence, session invalidation, logout")
+    finally:
+        h.close()
+
+
+if __name__ == "__main__":
+    main()

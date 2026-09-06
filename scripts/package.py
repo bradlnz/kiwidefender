@@ -71,6 +71,15 @@ def main():
         files = {"kiwidefender": (data, 0o755), "VERSION": ((version + "\n").encode(), 0o644),
                  "BUILDINFO.json": ((json.dumps(info, sort_keys=True, indent=2) + "\n").encode(), 0o644),
                  "go-buildinfo.txt": ((output("go", "version", "-m", str(binary)) + "\n").replace(str(binary), "kiwidefender").encode(), 0o644)}
+        portal = binary.parent / "kiwidefender-portal"
+        subprocess.run(["go", "build", "-trimpath", "-buildvcs=false", "-ldflags", flags,
+                        "-o", str(portal), "./cmd/kiwidefender-portal"], cwd=ROOT, env=env, check=True)
+        files["kiwidefender-portal"] = (portal.read_bytes(), 0o755)
+        files["portal-buildinfo.txt"] = (((output("go", "version", "-m", str(portal)) + "\n")
+                                        .replace(str(portal), "kiwidefender-portal")).encode(), 0o644)
+        files["docs/portal.md"] = ((ROOT / "docs/portal.md").read_bytes(), 0o644)
+        files["deploy/kiwidefender-portal.service"] = ((ROOT / "deploy/kiwidefender-portal.service").read_bytes(), 0o644)
+        files["assets/kiwidefender-logo.webp"] = ((ROOT / "assets/kiwidefender-logo.webp").read_bytes(), 0o644)
         files["GO-LICENSE.txt"] = ((Path(output("go", "env", "GOROOT")) / "LICENSE").read_bytes(), 0o644)
         for path in ("README.md", "SECURITY.md", "docs/deployment.md", "docs/production.md",
                      "deploy/kiwidefender.service"):
@@ -79,7 +88,7 @@ def main():
         sbom = {"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
                 "metadata": {"component": {"type": "application", "name": "kiwidefender", "version": version}},
                 "components": [{"type": "library", "name": "Go runtime and standard library", "version": actual}],
-                "properties": [{"name": "kiwidefender:scope", "value": "binary and Go runtime; excludes build-host OS and tool dependencies"}]}
+                "properties": [{"name": "kiwidefender:scope", "value": "collector, portal and Go runtime; excludes build-host OS and tool dependencies"}]}
         files["sbom.cdx.json"] = ((json.dumps(sbom, sort_keys=True, indent=2) + "\n").encode(), 0o644)
         checksums = "".join(f"{hashlib.sha256(value[0]).hexdigest()}  {name}\n" for name, value in sorted(files.items()))
         files["SHA256SUMS"] = (checksums.encode(), 0o644)

@@ -1,0 +1,400 @@
+package portal
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"mime"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/bradlnz/kiwidefender/assets"
+	"github.com/bradlnz/kiwidefender/internal/localio"
+)
+
+//go:embed web/*
+var webFiles embed.FS
+
+type session struct {
+	csrf    string
+	expires time.Time
+}
+type rate struct {
+	mu    sync.Mutex
+	start time.Time
+	count int
+}
+
+func (r *rate) allow(limit int, window time.Duration) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if time.Since(r.start) >= window {
+		r.start = time.Now()
+		r.count = 0
+	}
+	if r.count >= limit {
+		return false
+	}
+	r.count++
+	return true
+}
+
+type Server struct {
+	store                        *Store
+	events                       *Events
+	ai                           *AI
+	origin, host                 string
+	secure                       bool
+	token                        [32]byte
+	mu                           sync.Mutex
+	sessions                     map[[32]byte]session
+	loginRate, writeRate, aiRate rate
+	aiSlots, requestSlots        chan struct{}
+}
+
+func NewServer(store *Store, events *Events, token, origin string) (*Server, error) {
+	u, err := url.Parse(origin)
+	if err != nil || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return nil, errors.New("invalid portal origin")
+	}
+	ip := net.ParseIP(u.Hostname())
+	if ip == nil || !ip.IsLoopback() || u.Port() == "" {
+		return nil, errors.New("portal origin must be a literal loopback IP and port")
+	}
+	if !localio.ValidToken(token) {
+		return nil, errors.New("invalid portal administrator token")
+	}
+	return &Server{store: store, events: events, ai: NewAI(), origin: origin, host: u.Host, secure: u.Scheme == "https", token: sha256.Sum256([]byte(token)), sessions: map[[32]byte]session{}, aiSlots: make(chan struct{}, 2), requestSlots: make(chan struct{}, 16)}, nil
+}
+func (s *Server) Close() { s.ai.Close() }
+func randomToken() (string, error) {
+	var b [32]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b[:]), nil
+}
+func jsonResponse(w http.ResponseWriter, status int, data any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(data)
+}
+func problem(w http.ResponseWriter, status int, msg string) {
+	jsonResponse(w, status, map[string]string{"error": msg})
+}
+func decode(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
+	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || media != "application/json" || r.Header.Get("Content-Encoding") != "" {
+		problem(w, 415, "use uncompressed application/json")
+		return false
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
+	defer r.Body.Close()
+	d := json.NewDecoder(r.Body)
+	d.DisallowUnknownFields()
+	if err = d.Decode(dst); err != nil {
+		var large *http.MaxBytesError
+		if errors.As(err, &large) {
+			problem(w, 413, "request exceeds limit")
+		} else {
+			problem(w, 400, "invalid JSON request")
+		}
+		return false
+	}
+	if d.Decode(&struct{}{}) != io.EOF {
+		problem(w, 400, "unexpected trailing data")
+		return false
+	}
+	return true
+}
+func (s *Server) Handler() http.Handler {
+	webRoot, _ := fs.Sub(webFiles, "web")
+	static := http.FileServer(http.FS(webRoot))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		if r.Host != s.host {
+			problem(w, 403, "unexpected Host header")
+			return
+		}
+		if r.Header.Get("Origin") != "" && r.Header.Get("Origin") != s.origin {
+			problem(w, 403, "cross-origin access denied")
+			return
+		}
+		if site := r.Header.Get("Sec-Fetch-Site"); site == "cross-site" {
+			problem(w, 403, "cross-site access denied")
+			return
+		}
+		if !strings.HasPrefix(r.URL.Path, "/api/") {
+			if r.Method != "GET" && r.Method != "HEAD" {
+				problem(w, 405, "method not allowed")
+				return
+			}
+			switch r.URL.Path {
+			case "/logo.webp":
+				w.Header().Set("Content-Type", "image/webp")
+				if r.Method != "HEAD" {
+					_, _ = w.Write(assets.Logo)
+				}
+			case "/", "/app.js", "/app.css":
+				static.ServeHTTP(w, r)
+			default:
+				http.NotFound(w, r)
+			}
+			return
+		}
+		select {
+		case s.requestSlots <- struct{}{}:
+			defer func() { <-s.requestSlots }()
+		default:
+			problem(w, 503, "portal busy")
+			return
+		}
+		if r.Method != "GET" {
+			if r.Header.Get("Origin") != s.origin {
+				problem(w, 403, "same-origin request required")
+				return
+			}
+		}
+		if r.URL.Path == "/api/login" && r.Method == "POST" {
+			s.login(w, r)
+			return
+		}
+		cookie, err := r.Cookie("kiwidefender_session")
+		if err != nil || len(cookie.Value) != 64 {
+			problem(w, 401, "sign in required")
+			return
+		}
+		key := sha256.Sum256([]byte(cookie.Value))
+		s.mu.Lock()
+		sess, ok := s.sessions[key]
+		if ok && time.Now().After(sess.expires) {
+			delete(s.sessions, key)
+			ok = false
+		}
+		s.mu.Unlock()
+		if !ok {
+			problem(w, 401, "session expired; sign in again")
+			return
+		}
+		if r.Method != "GET" {
+			if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Kiwi-CSRF")), []byte(sess.csrf)) != 1 {
+				problem(w, 403, "invalid CSRF token")
+				return
+			}
+			if !s.writeRate.allow(120, time.Minute) {
+				w.Header().Set("Retry-After", "60")
+				problem(w, 429, "too many changes; try again later")
+				return
+			}
+		}
+		s.route(w, r, key, sess)
+	})
+}
+func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	if !s.loginRate.allow(10, time.Minute) {
+		w.Header().Set("Retry-After", "60")
+		problem(w, 429, "too many sign-in attempts; try again later")
+		return
+	}
+	var input struct {
+		Token string `json:"token"`
+	}
+	if !decode(w, r, &input, 1024) {
+		return
+	}
+	got := sha256.Sum256([]byte(input.Token))
+	if subtle.ConstantTimeCompare(s.token[:], got[:]) != 1 {
+		problem(w, 401, "invalid administrator token")
+		return
+	}
+	token, err := randomToken()
+	if err != nil {
+		problem(w, 500, "session creation failed")
+		return
+	}
+	csrf, err := randomToken()
+	if err != nil {
+		problem(w, 500, "session creation failed")
+		return
+	}
+	now := time.Now()
+	sess := session{csrf: csrf, expires: now.Add(30 * time.Minute)}
+	s.mu.Lock()
+	for id, value := range s.sessions {
+		if now.After(value.expires) {
+			delete(s.sessions, id)
+		}
+	}
+	if len(s.sessions) >= 32 {
+		s.mu.Unlock()
+		problem(w, 429, "too many active sessions")
+		return
+	}
+	s.sessions[sha256.Sum256([]byte(token))] = sess
+	s.mu.Unlock()
+	http.SetCookie(w, &http.Cookie{Name: "kiwidefender_session", Value: token, Path: "/", HttpOnly: true, Secure: s.secure, SameSite: http.SameSiteStrictMode, MaxAge: 1800})
+	jsonResponse(w, 200, map[string]any{"csrf": csrf, "expires_at": sess.expires})
+}
+func (s *Server) route(w http.ResponseWriter, r *http.Request, key [32]byte, sess session) {
+	switch r.Method + " " + r.URL.Path {
+	case "GET /api/session":
+		jsonResponse(w, 200, map[string]any{"csrf": sess.csrf, "expires_at": sess.expires})
+	case "POST /api/logout":
+		s.mu.Lock()
+		delete(s.sessions, key)
+		s.mu.Unlock()
+		http.SetCookie(w, &http.Cookie{Name: "kiwidefender_session", Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: s.secure, SameSite: http.SameSiteStrictMode})
+		jsonResponse(w, 200, map[string]bool{"signed_out": true})
+	case "GET /api/overview":
+		f, scans, audit := s.store.Findings()
+		jsonResponse(w, 200, map[string]any{"storage_healthy": s.store.Healthy(), "findings": f, "scans": scans, "audit": audit, "providers": s.store.Providers(), "telemetry": s.events.Snapshot()})
+	case "POST /api/scans":
+		media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if err != nil || media != "application/json" || r.Header.Get("Content-Encoding") != "" {
+			problem(w, 415, "upload an uncompressed Trivy JSON report")
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
+		defer r.Body.Close()
+		b, err := io.ReadAll(r.Body)
+		if err != nil {
+			problem(w, 413, "report exceeds 8 MiB or could not be read")
+			return
+		}
+		scan, err := ParseTrivy(b)
+		if err != nil {
+			problem(w, 400, err.Error())
+			return
+		}
+		changed, err := s.store.Import(scan)
+		if err != nil {
+			problem(w, 409, "report not saved: "+err.Error())
+			return
+		}
+		jsonResponse(w, 200, map[string]any{"imported": changed, "scan_id": scan.ID, "findings": len(scan.Findings)})
+	case "POST /api/scans/delete":
+		var input struct {
+			ID string `json:"id"`
+		}
+		if !decode(w, r, &input, 1024) {
+			return
+		}
+		if err := s.store.DeleteScan(input.ID); err != nil {
+			problem(w, 409, "scan could not be deleted")
+			return
+		}
+		jsonResponse(w, 200, map[string]bool{"deleted": true})
+	case "POST /api/findings/triage":
+		var input struct {
+			ID     string `json:"id"`
+			Status string `json:"status"`
+		}
+		if !decode(w, r, &input, 2048) {
+			return
+		}
+		if err := s.store.Triage(input.ID, input.Status); err != nil {
+			problem(w, 409, "finding status could not be saved")
+			return
+		}
+		jsonResponse(w, 200, map[string]bool{"saved": true})
+	case "POST /api/providers":
+		var input struct {
+			ID      string `json:"id"`
+			Key     string `json:"key"`
+			Model   string `json:"model"`
+			Enabled bool   `json:"enabled"`
+			Remove  bool   `json:"remove"`
+		}
+		if !decode(w, r, &input, 8192) {
+			return
+		}
+		if err := s.store.SaveProvider(input.ID, input.Key, input.Model, input.Enabled, input.Remove); err != nil {
+			problem(w, 409, "provider settings could not be saved; check key/model format and storage")
+			return
+		}
+		jsonResponse(w, 200, s.store.Providers())
+	case "POST /api/providers/test", "POST /api/findings/explain":
+		s.aiRequest(w, r)
+	default:
+		problem(w, 404, "endpoint not found")
+	}
+}
+func (s *Server) aiRequest(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Provider  string `json:"provider"`
+		FindingID string `json:"finding_id"`
+		Consent   bool   `json:"consent"`
+	}
+	if !decode(w, r, &input, 2048) {
+		return
+	}
+	if !input.Consent {
+		problem(w, 400, "explicit consent to this provider request is required")
+		return
+	}
+	c, err := s.store.Credential(input.Provider)
+	if err != nil {
+		problem(w, 409, err.Error())
+		return
+	}
+	if !s.aiRate.allow(5, time.Minute) {
+		w.Header().Set("Retry-After", "60")
+		problem(w, 429, "AI request limit reached; try again later")
+		return
+	}
+	select {
+	case s.aiSlots <- struct{}{}:
+		defer func() { <-s.aiSlots }()
+	default:
+		problem(w, 429, "AI provider is busy")
+		return
+	}
+	action := "provider.test_requested"
+	object := input.Provider
+	var finding Finding
+	if r.URL.Path == "/api/findings/explain" {
+		var ok bool
+		finding, ok = s.store.Finding(input.FindingID)
+		if !ok {
+			problem(w, 404, "finding not found")
+			return
+		}
+		action = "finding.explanation_requested"
+		object = input.FindingID
+	}
+	// Fail closed if the local operation journal cannot record the outbound intent.
+	if err := s.store.Record(action, object); err != nil {
+		problem(w, 503, "operation journal unavailable")
+		return
+	}
+	if r.URL.Path == "/api/providers/test" {
+		if err := s.ai.Test(r.Context(), input.Provider, c); err != nil {
+			problem(w, 502, err.Error())
+			return
+		}
+		jsonResponse(w, 200, map[string]string{"status": "model_access_verified"})
+		return
+	}
+	explanation, err := s.ai.Explain(r.Context(), input.Provider, c, finding)
+	if err != nil {
+		problem(w, 502, err.Error())
+		return
+	}
+	// Generated text is not saved, not rendered as HTML, and never changes evidence.
+	jsonResponse(w, 200, explanation)
+}

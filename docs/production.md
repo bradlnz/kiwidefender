@@ -1,13 +1,16 @@
 # Production release contract
 
-Version 0.2.0-rc.1 is a production-hardening candidate for a **Linux, local-only,
+Version 0.3.0-rc.1 is a production-hardening candidate for a **Linux, local-only,
 metadata monitoring agent**. It is not an endpoint prevention system, a lossless
 process audit, a remote telemetry platform, or a certified deployment.
+
+The optional local web console is covered by [the portal contract](portal.md).
+It is a single-admin preview, not an internet-facing or multi-tenant service.
 
 ## Release gates
 
 CI runs race tests, vet, live Linux smoke tests, SIGKILL recovery/token-rotation
-checks, bounded parser fuzzing, a real Docker Engine integration workload, and a
+checks, bounded parser fuzzing, a real Docker Engine integration workload, portal API/browser checks, and a
 pinned govulncheck source scan. Only after these jobs pass does it build AMD64 and
 ARM64 archives, rebuild them to compare checksums, and smoke-test the non-root
 scratch image. Artifacts stay within this private repository's Actions storage;
@@ -19,7 +22,7 @@ is not permission to ship an unsupported compiler's runtime. `make build` is for
 development; `make release` enforces the production compiler pin. Update that pin
 and the CI test matrix together after reviewing new security patches.
 
-Archives contain a static binary, version/commit/build metadata, SHA-256 checksums,
+Archives contain static collector and portal binaries, version/commit/build metadata, SHA-256 checksums,
 a scoped CycloneDX dependency inventory, deployment documentation and the Go
 license. Archive order, ownership, timestamps and gzip metadata are deterministic.
 The embedded timestamp is the source commit's timestamp, not the wall-clock build
