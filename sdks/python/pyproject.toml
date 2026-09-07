@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools==82.0.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kiwidefender"
+version = "0.1.0a1"
+description = "KiwiDefender cooperative request and tool authorization SDK"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "LicenseRef-Proprietary"
+license-files = ["LICENSE"]
+authors = [{name = "KiwiDefender maintainers"}]
+dependencies = []
+classifiers = ["Development Status :: 3 - Alpha", "Private :: Do Not Upload", "Programming Language :: Python :: 3", "Typing :: Typed"]
+
+[project.urls]
+Repository = "https://github.com/bradlnz/kiwidefender"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+include-package-data = false
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["kiwidefender"]
+namespaces = false
+
+[tool.setuptools.package-data]
+kiwidefender = ["py.typed"]

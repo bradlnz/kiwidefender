@@ -1,0 +1,6 @@
+include README.md LICENSE pyproject.toml MANIFEST.in
+recursive-include src/kiwidefender *.py py.typed
+prune tests
+prune dist
+prune build
+global-exclude *.pyc __pycache__ .env *.token
