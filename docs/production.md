@@ -22,7 +22,7 @@ is not permission to ship an unsupported compiler's runtime. `make build` is for
 development; `make release` enforces the production compiler pin. Update that pin
 and the CI test matrix together after reviewing new security patches.
 
-Archives contain static collector and portal binaries, version/commit/build metadata, SHA-256 checksums,
+Archives contain static collector, portal and scanner binaries, version/commit/build metadata, SHA-256 checksums,
 a scoped CycloneDX dependency inventory, deployment documentation and the Go
 license. Archive order, ownership, timestamps and gzip metadata are deterministic.
 The embedded timestamp is the source commit's timestamp, not the wall-clock build

@@ -4,12 +4,14 @@
 package docker
 
 import (
+	"archive/tar"
 	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
@@ -123,10 +125,11 @@ func (c *Client) getJSON(ctx context.Context, path string, value any) error {
 }
 
 type Container struct {
-	ID    string   `json:"Id"`
-	Names []string `json:"Names"`
-	Image string   `json:"Image"`
-	State string   `json:"State"`
+	ID      string   `json:"Id"`
+	Names   []string `json:"Names"`
+	Image   string   `json:"Image"`
+	ImageID string   `json:"ImageID"`
+	State   string   `json:"State"`
 }
 
 func validContainerID(id string) bool {
@@ -150,11 +153,71 @@ func (c *Client) Containers(ctx context.Context) ([]Container, error) {
 		return nil, err
 	}
 	for _, container := range containers {
-		if !validContainerID(container.ID) {
+		if !validContainerID(container.ID) || len(container.ImageID) > 256 {
 			return nil, errors.New("invalid Docker container ID")
 		}
 	}
 	return containers, nil
+}
+
+// File reads one package-inventory file from a container through Docker's
+// read-only archive endpoint. The allowlist prevents this helper becoming an
+// arbitrary container filesystem reader.
+func (c *Client) File(ctx context.Context, id, path string, limit int64) ([]byte, error) {
+	if !validContainerID(id) || limit < 1 || limit > 16<<20 {
+		return nil, errors.New("invalid container file request")
+	}
+	switch path {
+	case "/etc/os-release", "/var/lib/dpkg/status", "/lib/apk/db/installed":
+	default:
+		return nil, errors.New("container file is not allowlisted")
+	}
+	prefix, err := c.prefix()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	query := url.Values{"path": {path}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker"+prefix+"/containers/"+id+"/archive?"+query.Encode(), nil)
+	if err != nil {
+		return nil, err
+	}
+	res, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusNotFound {
+		return nil, fs.ErrNotExist
+	}
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("Docker archive GET failed with HTTP %d", res.StatusCode)
+	}
+	reader := tar.NewReader(io.LimitReader(res.Body, limit+(1<<20)))
+	for {
+		header, err := reader.Next()
+		if errors.Is(err, io.EOF) {
+			return nil, fs.ErrNotExist
+		}
+		if err != nil {
+			return nil, errors.New("invalid Docker archive response")
+		}
+		if !header.FileInfo().Mode().IsRegular() {
+			continue
+		}
+		if header.Size > limit {
+			return nil, errors.New("container package file exceeds scan limit")
+		}
+		data, err := io.ReadAll(io.LimitReader(reader, limit+1))
+		if err != nil {
+			return nil, err
+		}
+		if len(data) > int(limit) {
+			return nil, errors.New("container package file exceeds scan limit")
+		}
+		return data, nil
+	}
 }
 
 type rawStats struct {

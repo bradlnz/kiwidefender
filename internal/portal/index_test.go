@@ -1,0 +1,118 @@
+package portal
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestFleetIndexIsolationPersistenceAndRemoval(t *testing.T) {
+	s := testStore(t)
+	for _, id := range []string{"edge-a", "edge-b"} {
+		var payload map[string]any
+		json.Unmarshal(nativeReport("same-artifact"), &payload)
+		payload["tags"] = map[string]string{"environment": "production", "region": id}
+		payload["inventory"] = []any{map[string]string{"name": "libtest", "version": "1.2", "manager": "rpm", "target": "rpm"}}
+		b, _ := json.Marshal(payload)
+		scan, err := ParseReport(b, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = s.ApplyScan(scan); err != nil {
+			t.Fatal(err)
+		}
+	}
+	q := url.Values{"kind": {"package"}, "tag": {"environment=production"}, "limit": {"1"}}
+	first, err := s.Search(q)
+	if err != nil || first.Total != 2 || len(first.Items) != 1 {
+		t.Fatal(first, err)
+	}
+	q.Set("offset", "1")
+	second, _ := s.Search(q)
+	if second.Items[0].ID == first.Items[0].ID {
+		t.Fatal("pagination repeated a record")
+	}
+	q.Set("tag", "environment=prod")
+	none, _ := s.Search(q)
+	if none.Total != 0 {
+		t.Fatal("tag filter was not exact")
+	}
+	s.Close()
+	s, err = OpenStore(s.dir, bytes.Repeat([]byte{1}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	result, _ := s.Search(url.Values{"kind": {"package"}, "appliance": {"edge-a"}, "q": {"libtest"}})
+	if result.Total != 1 {
+		t.Fatal("index failed restart or identity isolation", result)
+	}
+	b, _ := json.Marshal(map[string]any{"format": "kiwidefender.heartbeat/v1", "at": time.Now().UTC().Add(time.Second), "complete": true, "artifacts": []string{}, "tags": map[string]string{"environment": "production"}})
+	if err = s.Heartbeat(b, "edge-a"); err != nil {
+		t.Fatal(err)
+	}
+	result, _ = s.Search(url.Values{"kind": {"package"}})
+	if result.Total != 1 || result.Items[0].ApplianceID != "edge-b" {
+		t.Fatal("removal affected another appliance", result)
+	}
+	history, _ := s.Search(url.Values{"kind": {"scan.removed"}})
+	if history.Total != 1 {
+		t.Fatal("removed scan history missing")
+	}
+}
+
+func TestRuntimeDedupValidationRetentionAndCredentialReload(t *testing.T) {
+	s := testStore(t)
+	now := time.Now().UTC()
+	payload := map[string]any{"format": "kiwidefender.events/v1", "tags": map[string]string{"env": "test"}, "events": []any{map[string]any{"schema_version": 1, "id": "run:1", "boot_id": "boot", "observed_at": now, "kind": "process.sample", "data": map[string]any{"key": "p1", "pid": 1, "name": "agent"}}}}
+	b, _ := json.Marshal(payload)
+	for _, id := range []string{"edge-a", "edge-a", "edge-b"} {
+		if err := s.ApplyEvents(b, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result, _ := s.Search(url.Values{"kind": {"process.sample"}, "q": {"agent"}})
+	if result.Total != 2 {
+		t.Fatal("event dedup was not appliance-scoped", result)
+	}
+	malicious := bytes.Replace(b, []byte(`"name":"agent"`), []byte(`"name":"agent","command":"secret"`), 1)
+	if err := s.ApplyEvents(malicious, "edge-a"); err == nil {
+		t.Fatal("unexpected telemetry metadata accepted")
+	}
+	s.mu.Lock()
+	for i := range s.data.Records {
+		s.data.Records[i].ObservedAt = now.Add(-8 * 24 * time.Hour)
+	}
+	s.mu.Unlock()
+	if err := s.Prune(); err != nil {
+		t.Fatal(err)
+	}
+	result, _ = s.Search(url.Values{})
+	if result.Total != 0 {
+		t.Fatal("expired runtime records retained")
+	}
+	path := filepath.Join(t.TempDir(), "tokens.json")
+	tokens, _ := json.Marshal(map[string]string{"edge-a": strings.Repeat("a", 64)})
+	os.WriteFile(path, tokens, 0600)
+	handler, err := NewIngest(s, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokens, _ = json.Marshal(map[string]string{"edge-a": strings.Repeat("b", 64)})
+	os.WriteFile(path, tokens, 0600)
+	if err = handler.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(path, []byte(`{}`), 0600)
+	if err = handler.Reload(); err == nil {
+		t.Fatal("invalid credential reload accepted")
+	}
+	if len(handler.tokens) != 1 {
+		t.Fatal("failed reload destroyed credentials")
+	}
+}

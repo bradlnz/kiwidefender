@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Live, offline portal integration test. All keys/reports are synthetic fixtures."""
+
 import http.client
 import json
 import os
 from pathlib import Path
 import re
 import secrets
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -13,23 +15,67 @@ import time
 
 
 class PortalHarness:
-    def __init__(self, binary):
+    def __init__(self, binary, tls=False):
         self.temp = tempfile.TemporaryDirectory(prefix="kdf-portal-")
         self.root = Path(self.temp.name)
         self.secrets = self.root / "secrets"
         self.secrets.mkdir(mode=0o700)
         self.admin = secrets.token_hex(32)
+        self.appliance = secrets.token_hex(32)
         for name, value in (("admin", self.admin), ("master", secrets.token_hex(32))):
             path = self.secrets / name
             path.write_text(value + "\n")
             path.chmod(0o600)
+        appliance_path = self.secrets / "appliances.json"
+        appliance_path.write_text(json.dumps({"test-edge": self.appliance}))
+        appliance_path.chmod(0o600)
+
+        self.tls = tls
+        if tls:
+            self.cert = self.secrets / "index.crt"
+            self.key = self.secrets / "index.key"
+            subprocess.run(
+                [
+                    "openssl",
+                    "req",
+                    "-x509",
+                    "-newkey",
+                    "rsa:2048",
+                    "-nodes",
+                    "-keyout",
+                    str(self.key),
+                    "-out",
+                    str(self.cert),
+                    "-days",
+                    "1",
+                    "-subj",
+                    "/CN=localhost",
+                    "-addext",
+                    "subjectAltName=IP:127.0.0.1",
+                ],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            self.key.chmod(0o600)
         self.events = self.root / "events"
         self.events.mkdir(mode=0o700)
         self.log = (self.root / "stderr").open("w+")
-        self.command = [str(Path(binary).resolve()), "--listen=127.0.0.1:0",
-                        f"--state-dir={self.root / 'state'}", f"--events-dir={self.events}",
-                        f"--admin-token-file={self.secrets / 'admin'}",
-                        f"--master-key-file={self.secrets / 'master'}"]
+        self.command = [
+            str(Path(binary).resolve()),
+            "--listen=127.0.0.1:0",
+            "--local-ai=false",
+            f"--state-dir={self.root / 'state'}",
+            f"--events-dir={self.events}",
+            f"--admin-token-file={self.secrets / 'admin'}",
+            f"--master-key-file={self.secrets / 'master'}",
+            "--ingest-listen=127.0.0.1:0",
+            f"--appliance-tokens-file={appliance_path}",
+        ]
+        if tls:
+            self.command.extend(
+                [f"--ingest-tls-cert={self.cert}", f"--ingest-tls-key={self.key}"]
+            )
         self.process = None
         self.cookie = ""
         self.csrf = ""
@@ -44,12 +90,18 @@ class PortalHarness:
                 self.log.seek(0)
                 raise RuntimeError(self.log.read())
             self.log.seek(0)
-            match = re.search(r"origin=(http://127\.0\.0\.1:(\d+))", self.log.read())
-            if match:
+            output = self.log.read()
+            match = re.search(r"origin=(http://127\.0\.0\.1:(\d+))", output)
+            ingest = re.search(
+                r"scan index ingestion started.*address=127\.0\.0\.1:(\d+)", output
+            )
+            if match and ingest:
                 self.origin, self.port = match.group(1), int(match.group(2))
+                self.ingest_port = int(ingest.group(1))
                 return
             time.sleep(0.05)
-        raise AssertionError("portal never started")
+        self.log.seek(0)
+        raise AssertionError("portal never started:\n" + self.log.read())
 
     def stop(self, kill=False):
         if self.process and self.process.poll() is None:
@@ -63,17 +115,48 @@ class PortalHarness:
         if auth:
             headers.update({"Cookie": self.cookie, "X-Kiwi-CSRF": self.csrf})
         try:
-            connection.request(method, path, json.dumps(data) if data is not None else None, headers)
+            connection.request(
+                method, path, json.dumps(data) if data is not None else None, headers
+            )
             response = connection.getresponse()
             return response.status, response.read(), dict(response.getheaders())
         finally:
             connection.close()
 
     def login(self):
-        status, body, headers = self.request("POST", "/api/login", {"token": self.admin}, auth=False)
+        status, body, headers = self.request(
+            "POST", "/api/login", {"token": self.admin}, auth=False
+        )
         assert status == 200, (status, body)
         self.cookie = headers["Set-Cookie"].split(";", 1)[0]
         self.csrf = json.loads(body)["csrf"]
+
+    def ingest(self, data, path="/v1/scans", token=None):
+        if self.tls:
+            connection = http.client.HTTPSConnection(
+                "127.0.0.1",
+                self.ingest_port,
+                timeout=5,
+                context=ssl.create_default_context(cafile=self.cert),
+            )
+        else:
+            connection = http.client.HTTPConnection(
+                "127.0.0.1", self.ingest_port, timeout=5
+            )
+        try:
+            connection.request(
+                "POST",
+                path,
+                json.dumps(data),
+                {
+                    "Authorization": "Bearer " + (token or self.appliance),
+                    "Content-Type": "application/json",
+                },
+            )
+            response = connection.getresponse()
+            return response.status, response.read()
+        finally:
+            connection.close()
 
     def close(self):
         self.stop()
@@ -82,13 +165,37 @@ class PortalHarness:
 
 
 def fixture():
-    return {"SchemaVersion": 2, "ArtifactName": "TEST FIXTURE — not a deployed image",
-            "ArtifactType": "container_image", "Results": [{"Target": "fixture-os",
-                "Vulnerabilities": [{"VulnerabilityID": "TEST-ADVISORY-001", "PkgName": "example-package",
-                    "InstalledVersion": "1.0", "FixedVersion": "1.1", "Severity": "HIGH",
-                    "Title": "<img src=x onerror=window.pwned=true>",
-                    "Description": "SECRET-DESCRIPTION-MUST-NOT-PERSIST"}],
-                "Secrets": [{"Match": "SECRET-MATCH-MUST-NOT-PERSIST"}]}]}
+    return {
+        "format": "kiwidefender.scan/v1",
+        "artifact": "TEST FIXTURE — not a deployed module",
+        "artifact_type": "go_module",
+        "scanned_at": "2026-01-01T00:00:00Z",
+        "source": "kiwidefender_osv",
+        "scanner_version": "test",
+        "packages": 1,
+        "tags": {"environment": "test", "region": "brisbane"},
+        "inventory": [
+            {
+                "name": "example-package",
+                "version": "v1.0.0",
+                "manager": "go",
+                "target": "go.mod",
+                "ecosystem": "Go",
+            }
+        ],
+        "findings": [
+            {
+                "advisory": "TEST-ADVISORY-001",
+                "package": "example-package",
+                "installed": "v1.0.0",
+                "fixed": "v1.1.0",
+                "severity": "HIGH",
+                "severity_source": "OSV",
+                "target": "go.mod",
+                "title": "<img src=x onerror=window.pwned=true>",
+            }
+        ],
+    }
 
 
 def main():
@@ -97,16 +204,46 @@ def main():
     try:
         assert h.request("GET", "/api/overview", auth=False)[0] == 401
         h.login()
-        assert h.request("POST", "/api/providers", {}, origin="https://attacker.invalid")[0] == 403
-        assert h.request("POST", "/api/scans", fixture())[0] == 200
+        assert (
+            h.request("POST", "/api/providers", {}, origin="https://attacker.invalid")[
+                0
+            ]
+            == 403
+        )
+        assert h.ingest(fixture())[0] == 200
         key = secrets.token_hex(32)
-        assert h.request("POST", "/api/providers", {"id": "openai", "key": key, "model": "test-model", "enabled": False})[0] == 200
+        assert (
+            h.request(
+                "POST",
+                "/api/providers",
+                {"id": "openai", "key": key, "model": "test-model", "enabled": False},
+            )[0]
+            == 200
+        )
         status, body, _ = h.request("GET", "/api/overview")
         result = json.loads(body)
         assert status == 200 and len(result["findings"]) == 1
         assert key.encode() not in body and b"SECRET-" not in body
-        assert h.request("POST", "/api/findings/triage", {"id": result["findings"][0]["id"], "status": "investigating"})[0] == 200
-        assert h.request("POST", "/api/findings/explain", {"provider": "openai", "finding_id": result["findings"][0]["id"], "consent": False})[0] == 400
+        assert (
+            h.request(
+                "POST",
+                "/api/findings/triage",
+                {"id": result["findings"][0]["id"], "status": "investigating"},
+            )[0]
+            == 200
+        )
+        assert (
+            h.request(
+                "POST",
+                "/api/findings/explain",
+                {
+                    "provider": "openai",
+                    "finding_id": result["findings"][0]["id"],
+                    "consent": False,
+                },
+            )[0]
+            == 400
+        )
         for file in (h.root / "state").iterdir():
             if file.is_file():
                 assert key.encode() not in file.read_bytes()
@@ -120,10 +257,15 @@ def main():
         result = json.loads(h.request("GET", "/api/overview")[1])
         assert result["findings"][0]["status"] == "investigating"
         assert result["providers"][0]["configured"]
-        assert h.request("POST", "/api/providers", {"id": "openai", "remove": True})[0] == 200
+        assert (
+            h.request("POST", "/api/providers", {"id": "openai", "remove": True})[0]
+            == 200
+        )
         assert h.request("POST", "/api/logout", {})[0] == 200
         assert h.request("GET", "/api/overview")[0] == 401
-        print("PASS: live portal auth/CSRF, report import, triage, key redaction/encryption, SIGKILL persistence, session invalidation, logout")
+        print(
+            "PASS: live portal auth/CSRF, authenticated tagged appliance ingestion, triage, key encryption, restart, logout"
+        )
     finally:
         h.close()
 

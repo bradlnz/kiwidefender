@@ -12,7 +12,7 @@ The call API rejects unknown fields. Prompts, responses, tool arguments/results,
 
 A bearer token identifies a trusted telemetry producer, not its kernel process. Process/container correlation uses self-reported boot ID, PID namespace, PID and start ticks against recent observations. It is not cryptographic attestation, and a token holder can forge another process identity. Do not use it as authorisation evidence. Separate hostile tenants instead of sharing a token/socket.
 
-All TCP listeners are literal loopback addresses. Unix sockets require token authentication too. Metrics and detailed readiness are authenticated. The collector has no public HTTP mode, TLS listener or per-workload token mapping. File-backed collector tokens can be replaced and reloaded with SIGHUP. Ingestion bounds body size, batch size, active handlers, total connections and global call rate. These are not per-tenant quotas or complete denial-of-service protection.
+Collector and administrator TCP listeners are literal loopback addresses. The separate appliance index can bind remotely only with TLS and per-appliance authentication. Unix sockets require token authentication too. Metrics and detailed readiness are authenticated. The collector has no public HTTP mode, TLS listener or per-workload token mapping. File-backed collector tokens can be replaced and reloaded with SIGHUP. Ingestion bounds body size, batch size, active handlers, total connections and global call rate. These are not per-tenant quotas or complete denial-of-service protection.
 
 Docker socket access can confer control of the host. A read-only bind mount does NOT turn its API into a read-only API. KiwiDefender's GET-only code is not a security boundary after compromise. For stronger isolation use an independently enforced Docker authorisation policy or a reviewed socket proxy restricted to `/version`, container listing/stats and `/events`; do not expose the unrestricted Docker daemon on TCP.
 
@@ -30,12 +30,36 @@ Actions are pinned to verified upstream commit SHAs. Release packaging enforces 
 
 ## Optional local portal
 
-The separate `kiwidefender-portal` process adds browser access, scanner-report import
-and encrypted AI-provider settings. Its admin credential is separate from collector
-ingestion. Only explicitly confirmed provider requests send the selected advisory's
+The separate `kiwidefender-portal` process adds local browser access, a central native
+scan index and encrypted AI-provider settings. Its admin credential is separate from
+collector and appliance ingestion. Its optional appliance listener requires a unique
+token per configured identity and TLS when non-loopback. Tokens authenticate an
+appliance but do not attest its host or make submitted scan contents and tags truthful.
+Only explicitly confirmed provider requests send the selected advisory's
 limited package/version metadata off-host. Saving keys makes no provider request;
 keys are encrypted at rest under an independently provisioned master key and are not
 returned to the browser. Read [the portal security and deployment contract](docs/portal.md)
 for origin/CSRF/session controls, single-user limitations, encryption-key custody,
 provider data policies, scan evidence limitations and target-host validation gates.
 Do not expose this local console as a public service.
+
+Local AI detection is enabled by default and checks the portal user's Codex,
+Claude and Gemini logins. Confirmed explanations may launch these fixed CLIs in
+temporary directories with model tools disabled and a restricted environment.
+CLI binaries and their authentication mechanisms become part of the trusted
+runtime. OAuth credentials are not copied to portal state. Use `--local-ai=false`
+to retain API-only operation. Local login detection does not verify subscription
+tier or available quota; provider and CLI retention policies still apply.
+
+## Dependency scanner
+
+`kiwidefender-scan` runs on Linux appliances separately from the collector and portal.
+It detects Linux package databases independently of distribution branding and uses
+read-only native queries for binary databases, allowlisted files from optional Docker
+containers, and optional Go module versions. Supported package names and versions go to the fixed
+OSV API; Arch advisories are downloaded separately. Native reports and optional
+collector metadata go to the configured central index. It does not send source
+files, credentials or build contents. Redirects and environment HTTP proxies are
+disabled. Treat an empty report as limited coverage, not proof that a host is safe.
+See [fleet coverage, buffering and retention](docs/fleet.md): inventory does not imply
+advisory coverage, delivery queues are bounded, and rotated-away source logs can be lost.

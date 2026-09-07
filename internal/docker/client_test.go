@@ -1,6 +1,8 @@
 package docker
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -100,6 +102,50 @@ func TestAPIVersionCompatibility(t *testing.T) {
 		}
 	}
 }
+
+func TestContainerPackageFile(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "docker.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := strings.Repeat("b", 64)
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/version" {
+			io.WriteString(w, `{"ApiVersion":"1.45"}`)
+			return
+		}
+		if r.URL.Path != "/v1.45/containers/"+id+"/archive" || r.URL.Query().Get("path") != "/etc/os-release" {
+			t.Error("unexpected archive request", r.URL.String())
+			http.NotFound(w, r)
+			return
+		}
+		var body bytes.Buffer
+		writer := tar.NewWriter(&body)
+		content := []byte("ID=alpine\nVERSION_ID=3.20.1\n")
+		writer.WriteHeader(&tar.Header{Name: "os-release", Mode: 0644, Size: int64(len(content))})
+		writer.Write(content)
+		writer.Close()
+		w.Write(body.Bytes())
+	})}
+	go server.Serve(listener)
+	t.Cleanup(func() { server.Close(); listener.Close() })
+	client, err := New(socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if err := client.Negotiate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	data, err := client.File(context.Background(), id, "/etc/os-release", 64<<10)
+	if err != nil || !bytes.Contains(data, []byte("ID=alpine")) {
+		t.Fatal(string(data), err)
+	}
+	if _, err := client.File(context.Background(), id, "/etc/passwd", 1024); err == nil {
+		t.Fatal("arbitrary container file accepted")
+	}
+}
 func TestBoundedDedupAndActionAllowlist(t *testing.T) {
 	var d dedup
 	if d.duplicate("first") || !d.duplicate("first") {
@@ -119,5 +165,56 @@ func TestBoundedDedupAndActionAllowlist(t *testing.T) {
 	}
 	if _, err := New("relative.sock"); err == nil {
 		t.Fatal("relative socket accepted")
+	}
+}
+
+func TestInventoryArchiveBoundaries(t *testing.T) {
+	for _, unsafe := range []bool{false, true} {
+		c := &Client{version: "/v1.45", http: &http.Client{Transport: roundTripper(func(r *http.Request) (*http.Response, error) {
+			if r.Method != http.MethodGet {
+				t.Fatal("mutating inventory request")
+			}
+			if r.URL.Query().Get("path") != "/var/lib/pacman/local" {
+				return &http.Response{StatusCode: 404, Body: io.NopCloser(strings.NewReader(""))}, nil
+			}
+			var body bytes.Buffer
+			w := tar.NewWriter(&body)
+			for _, h := range []*tar.Header{
+				{Name: "local/example/desc", Typeflag: tar.TypeReg, Mode: 0600, Size: 1},
+				{Name: "local/example/install", Typeflag: tar.TypeReg, Mode: 0600, Size: 1},
+				{Name: "local/link/desc", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd"},
+			} {
+				if unsafe {
+					h.Name = "../escape"
+				}
+				if err := w.WriteHeader(h); err != nil {
+					t.Fatal(err)
+				}
+				if h.Size > 0 {
+					if _, err := w.Write([]byte("x")); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if err := w.Close(); err != nil {
+				t.Fatal(err)
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(&body)}, nil
+		})}}
+		files, err := c.Inventory(context.Background(), strings.Repeat("a", 64))
+		if unsafe {
+			if err == nil {
+				t.Fatal("archive traversal accepted")
+			}
+			continue
+		}
+		if err != nil || string(files["/var/lib/pacman/local/example/desc"]) != "x" {
+			t.Fatal(files, err)
+		}
+		for path := range files {
+			if strings.Contains(path, "install") || strings.Contains(path, "link") {
+				t.Fatal("non-inventory entry accepted", path)
+			}
+		}
 	}
 }

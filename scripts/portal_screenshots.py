@@ -25,19 +25,25 @@ def demo_report():
         (4, "LOW", "demo-config", "1.0.0", "1.0.1"),
     ):
         findings.append({
-            "VulnerabilityID": f"DEMO-ADVISORY-{number:03d}",
-            "PkgName": package,
-            "InstalledVersion": installed,
-            "FixedVersion": fixed,
-            "Severity": severity,
-            "Title": "Synthetic documentation example - not a real vulnerability",
-            "SeveritySource": "demo-fixture",
+            "advisory": f"DEMO-ADVISORY-{number:03d}",
+            "package": package,
+            "installed": installed,
+            "fixed": fixed,
+            "severity": severity,
+            "title": "Synthetic documentation example - not a real vulnerability",
+            "severity_source": "demo-fixture",
+            "target": "demo-packages",
         })
     return {
-        "SchemaVersion": 2,
-        "ArtifactName": "DEMO / sample-app - synthetic report, not a deployed image",
-        "ArtifactType": "container_image",
-        "Results": [{"Target": "demo-packages", "Vulnerabilities": findings}],
+        "format": "kiwidefender.scan/v1",
+        "artifact": "DEMO / sample-app - synthetic report, not a deployed image",
+        "artifact_type": "container_image",
+        "scanned_at": "2026-09-07T00:00:00Z",
+        "source": "kiwidefender_osv",
+        "scanner_version": "demo",
+        "tags": {"environment": "demo", "region": "brisbane"},
+        "packages": 4,
+        "findings": findings,
     }
 
 
@@ -49,6 +55,7 @@ def main():
     demo_key = "synthetic-readme-key-not-valid-never-send"
     external_requests, browser_errors, captures = [], [], []
     try:
+        assert harness.ingest(demo_report())[0] == 200
         with sync_playwright() as pw:
             browser = pw.chromium.launch(
                 executable_path=os.environ.get("CHROMIUM_PATH"), headless=True)
@@ -71,11 +78,7 @@ def main():
             page.locator("#admin-token").fill(harness.admin)
             page.get_by_role("button", name="Unlock console").click()
             expect(page.get_by_role("heading", name="Your security, in focus.")).to_be_visible()
-            expect(page.get_by_text("Not scanned yet.", exact=False)).to_be_visible()
             page.locator("[data-view=findings]").click()
-            page.locator("#scan-file").set_input_files({
-                "name": "demo-documentation-report.json", "mimeType": "application/json",
-                "buffer": json.dumps(demo_report()).encode()})
             expect(page.get_by_text("DEMO-ADVISORY-001", exact=True)).to_be_visible()
             expect(page.get_by_text("DEMO-ADVISORY-004", exact=True)).to_be_visible()
             critical = page.get_by_role("row").filter(has_text="DEMO-ADVISORY-001")

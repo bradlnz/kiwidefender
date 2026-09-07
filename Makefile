@@ -1,10 +1,15 @@
 GO ?= go
 VERSION ?= dev
 
-.PHONY: build test smoke resilience docker-test bench check release fuzz smoke-race portal portal-test portal-browser node-test
+.PHONY: build scanner test smoke resilience docker-test bench check release fuzz smoke-race portal portal-test portal-browser node-test
 build:
 	mkdir -p bin
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/kiwidefender ./cmd/kiwidefender
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/kiwidefender-scan ./cmd/kiwidefender-scan
+
+scanner:
+	mkdir -p bin
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/kiwidefender-scan ./cmd/kiwidefender-scan
 
 test:
 	$(GO) test -race -count=1 -coverprofile=coverage.out ./...
@@ -25,7 +30,7 @@ bench:
 fuzz:
 	$(GO) test ./internal/procfs -run '^$$' -fuzz '^FuzzParseStat$$' -fuzztime=5s -parallel=2
 	$(GO) test ./internal/procfs -run '^$$' -fuzz '^FuzzContainerID$$' -fuzztime=5s -parallel=2
-	$(GO) test ./internal/portal -run '^$$' -fuzz '^FuzzTrivyImport$$' -fuzztime=5s -parallel=2
+	$(GO) test ./internal/portal -run '^$$' -fuzz '^FuzzNativeReport$$' -fuzztime=5s -parallel=2
 	$(GO) test ./pkg/protection -run '^$$' -fuzz '^FuzzPolicyJSON$$' -fuzztime=5s -parallel=2
 	$(GO) test ./pkg/inspection -run '^$$' -fuzz '^FuzzInspectionNeverPanics$$' -fuzztime=5s -parallel=2
 
@@ -37,7 +42,15 @@ smoke-race:
 	CGO_ENABLED=1 $(GO) build -race -o bin/kiwidefender-portal-race ./cmd/kiwidefender-portal
 	python3 scripts/portal_smoke.py bin/kiwidefender-portal-race
 
-check: test smoke resilience smoke-race portal-test
+check: test smoke resilience smoke-race portal-test fleet-test installer-test
+
+.PHONY: installer-test
+installer-test:
+	bash scripts/install_appliance_smoke.sh
+
+.PHONY: fleet-test
+fleet-test: build portal
+	python3 scripts/fleet_smoke.py bin/kiwidefender-portal bin/kiwidefender-scan
 
 release:
 	python3 scripts/package.py

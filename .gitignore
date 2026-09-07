@@ -12,6 +12,7 @@ __pycache__/
 
 /portal-data/
 /portal-secrets/
+/appliance-spool/
 /sdks/ruby/.bundle/
 /sdks/ruby/vendor/
 /sdks/ruby/*.gem

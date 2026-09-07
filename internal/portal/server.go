@@ -150,7 +150,7 @@ func (s *Server) Handler() http.Handler {
 				if r.Method != "HEAD" {
 					_, _ = w.Write(assets.Logo)
 				}
-			case "/", "/app.js", "/app.css":
+			case "/", "/app.js", "/search.js", "/app.css":
 				static.ServeHTTP(w, r)
 			default:
 				http.NotFound(w, r)
@@ -262,43 +262,14 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request, key [32]byte, ses
 		jsonResponse(w, 200, map[string]bool{"signed_out": true})
 	case "GET /api/overview":
 		f, scans, audit := s.store.Findings()
-		jsonResponse(w, 200, map[string]any{"storage_healthy": s.store.Healthy(), "findings": f, "scans": scans, "audit": audit, "providers": s.store.Providers(), "telemetry": s.events.Snapshot()})
-	case "POST /api/scans":
-		media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-		if err != nil || media != "application/json" || r.Header.Get("Content-Encoding") != "" {
-			problem(w, 415, "upload an uncompressed Trivy JSON report")
-			return
-		}
-		r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
-		defer r.Body.Close()
-		b, err := io.ReadAll(r.Body)
-		if err != nil {
-			problem(w, 413, "report exceeds 8 MiB or could not be read")
-			return
-		}
-		scan, err := ParseTrivy(b)
+		jsonResponse(w, 200, map[string]any{"storage_healthy": s.store.Healthy(), "findings": f, "scans": scans, "audit": audit, "providers": s.providers(), "telemetry": s.events.Snapshot(), "appliances": s.store.Appliances()})
+	case "GET /api/search":
+		result, err := s.store.Search(r.URL.Query())
 		if err != nil {
 			problem(w, 400, err.Error())
 			return
 		}
-		changed, err := s.store.Import(scan)
-		if err != nil {
-			problem(w, 409, "report not saved: "+err.Error())
-			return
-		}
-		jsonResponse(w, 200, map[string]any{"imported": changed, "scan_id": scan.ID, "findings": len(scan.Findings)})
-	case "POST /api/scans/delete":
-		var input struct {
-			ID string `json:"id"`
-		}
-		if !decode(w, r, &input, 1024) {
-			return
-		}
-		if err := s.store.DeleteScan(input.ID); err != nil {
-			problem(w, 409, "scan could not be deleted")
-			return
-		}
-		jsonResponse(w, 200, map[string]bool{"deleted": true})
+		jsonResponse(w, 200, result)
 	case "POST /api/findings/triage":
 		var input struct {
 			ID     string `json:"id"`
@@ -327,7 +298,7 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request, key [32]byte, ses
 			problem(w, 409, "provider settings could not be saved; check key/model format and storage")
 			return
 		}
-		jsonResponse(w, 200, s.store.Providers())
+		jsonResponse(w, 200, s.providers())
 	case "POST /api/providers/test", "POST /api/findings/explain":
 		s.aiRequest(w, r)
 	default:
@@ -348,6 +319,9 @@ func (s *Server) aiRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c, err := s.store.Credential(input.Provider)
+	if s.ai.local[input.Provider] != "" {
+		c, err = credential{Model: "CLI default", Enabled: true}, nil
+	}
 	if err != nil {
 		problem(w, 409, err.Error())
 		return

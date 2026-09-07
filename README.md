@@ -37,10 +37,10 @@ or tool payloads. Its independent local console adds scanner-backed finding revi
 and optional AI explanations without giving a browser control of the Docker daemon.
 
 - **Observe execution:** process identities, parent relationships, CPU, memory, Docker resource counters, and instrumented agent traces.
-- **Investigate evidence:** import vulnerability reports, inspect affected packages and fixed versions, and record review decisions.
+- **Investigate evidence:** search tagged appliance scans, inspect affected packages and fixed versions, and record review decisions.
 - **Control AI access:** encrypted provider keys, write-only settings, and explicit confirmation before sending selected finding metadata.
 
-Both executables use the Go standard library and embed their assets. There is no
+All executables use the Go standard library and embed their assets. There is no
 Node runtime, frontend CDN, mandatory cloud account, or automatic outbound telemetry.
 Bounded queues, fixed worker pools, and limited recent views are design choices—not
 unmeasured claims of zero overhead. The collector and portal do not block or remediate
@@ -52,7 +52,8 @@ before invoking the downstream handler.
 > [PR #1](https://github.com/bradlnz/kiwidefender/pull/1) and
 > [PR #3](https://github.com/bradlnz/kiwidefender/pull/3).
 > The portal remains a local, single-admin preview—not a production certification,
-> an internet-facing fleet service, or a deployment to your infrastructure.
+> or a deployment to your infrastructure. A separate authenticated HTTPS index accepts
+> appliance reports; see [fleet deployment and coverage](docs/fleet.md).
 
 ## Inline application protection preview
 
@@ -145,16 +146,19 @@ Events are written to `data/events.jsonl`. The default collector API is
 
 The **separate** `kiwidefender-portal` executable serves a responsive web console on
 `127.0.0.1:4320`. It reads recent collector JSONL; it does not need Docker socket
-access and does not execute a scanner, shell, tool, or remediation command.
+access and does not execute scanners or remediation. Optional local AI uses the
+current user's Codex, Claude or Gemini CLI login, with model tools disabled.
 
-| View | What you can do |
-| --- | --- |
-| **Overview** | See unresolved scanner findings, recently observed processes/containers, and telemetry freshness |
-| **Findings** | Import Trivy JSON; filter/search; inspect severity, affected packages, installed/fixed versions, and source advisories; persist manual triage |
-| **Processes / Containers** | Browse a bounded recent view of the collector's actual observations |
-| **Agent calls** | Review instrumented operations, latency, status, and self-reported process correlation |
-| **AI settings** | Configure OpenAI/Anthropic keys and model IDs; enable, test access, replace, or delete local credentials |
-| **Activity log** | Review the latest administrative changes and outbound AI request intents |
+| View                       | What you can do                                                                                                          |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| **Overview**               | See unresolved scanner findings, recently observed processes/containers, and telemetry freshness                         |
+| **Findings**               | Search native appliance scans by appliance, tag, package, artifact, advisory, severity and status; persist manual triage |
+| **Fleet index**            | Search Linux package inventory and runtime records with exact tags, pagination and appliance freshness                   |
+| **OS patches**             | Track known host security fixes and observed package version changes between scans                                      |
+| **Processes / Containers** | Browse a bounded recent view of the collector's actual observations                                                      |
+| **Agent calls**            | Review instrumented operations, latency, status, and self-reported process correlation                                   |
+| **AI settings**            | Configure OpenAI/Anthropic keys and model IDs; enable, test access, replace, or delete local credentials                 |
+| **Activity log**           | Review the latest administrative changes and outbound AI request intents                                                 |
 
 In another terminal, from the repository directory:
 
@@ -179,20 +183,37 @@ encryption master key, collector token, and provider API keys are separate secre
 Do not share them in issues or commit them. Back up the master key separately from
 portal state; overwriting or losing it prevents decryption of stored provider keys.
 
-### Findings are evidence, not guesses
+Local AI prefers detected Codex, Claude or Gemini CLI logins before API-key
+providers. See [AI setup](docs/portal.md#configure-ai-providers) for account detection
+and `--local-ai=false` to disable it.
 
-Use an independently installed scanner to generate a report, then choose
-**Findings → Import scan**:
+### Connect KiwiDefender scanner appliances
+
+Install both appliance services with [`scripts/install_appliance.sh`](scripts/install_appliance.sh).
+See [the installer command and prerequisites](docs/fleet.md#deploy-each-appliance).
+
+The native scanner detects Linux package managers independently of distro names,
+inventories optional Docker filesystems and Go modules, then pushes tagged reports
+to our central index. Advisory matching uses OSV and Arch where supported; inventory
+coverage is broader. There is no scan-file import or Trivy path. See the exact
+[support matrix and fleet deployment guide](docs/fleet.md).
+
+Provision a unique appliance token in the portal's private JSON token map and enable
+its separate ingestion listener. Non-loopback ingestion requires TLS. Then run:
 
 ```sh
-trivy image --scanners vuln --format json --output report.json IMAGE_REFERENCE
+make scanner
+./bin/kiwidefender-scan \
+  --index-url=https://index.example:4330 \
+  --token-file=/etc/kiwidefender/scanner.token \
+  --docker-socket=/var/run/docker.sock \
+  --tag environment=production \
+  --tag region=brisbane
 ```
 
-Replace `IMAGE_REFERENCE` with a workload you are authorised to scan. The portal
-imports Trivy schema-2 vulnerability JSON; **it does not automatically discover CVEs
-from process names or run scheduled scans**. Empty coverage is shown as not scanned,
-not an all-clear. Severity and versions come from the report; exploitability and
-remediation need review. Operator statuses do not verify that a fix was applied.
+The server derives appliance identity from the credential and indexes the supplied
+bounded tags with artifacts, packages and advisories. See [docs/portal.md](docs/portal.md)
+for central listener configuration and security limits.
 
 ### AI keys stay server-side
 
@@ -224,12 +245,12 @@ Use [`pkg/agentcall`](pkg/agentcall) around real application operations. `Begin`
 propagates trace/parent context, `Finish` records completion, and `Send` submits calls.
 Report token counts from provider usage metadata, not estimates.
 
-| Operation | Intended use |
-| --- | --- |
+| Operation      | Intended use                               |
+| -------------- | ------------------------------------------ |
 | `invoke_agent` | An agent run or delegated agent invocation |
-| `chat` | A model request |
-| `execute_tool` | A tool invocation |
-| `mcp.request` | An MCP request |
+| `chat`         | A model request                            |
+| `execute_tool` | A tool invocation                          |
+| `mcp.request`  | An MCP request                             |
 
 Other languages can POST authenticated JSON to `/v1/agent-calls` with a
 `{"calls":[...]}` body. Required fields are `trace_id` (32 hex characters), `span_id`
@@ -286,24 +307,24 @@ Collector JSONL uses private directories (0700), private files (0600), exclusive
 writers, incomplete-tail recovery, and size-based rotation. Retention is not measured
 in days. Portal findings/triage and encrypted keys live in a separate state directory.
 
-| Collector setting | Default |
-| --- | --- |
-| Process sampling | Every 2 seconds |
-| Docker statistics | Every 10 seconds; four workers |
-| Event queue | 4,096 events |
-| Retention | Five files of up to 32 MiB each |
-| Ingestion | Loopback HTTP or Unix socket; bearer token |
+| Collector setting | Default                                    |
+| ----------------- | ------------------------------------------ |
+| Process sampling  | Every 2 seconds                            |
+| Docker statistics | Every 10 seconds; four workers             |
+| Event queue       | 4,096 events                               |
+| Retention         | Five files of up to 32 MiB each            |
+| Ingestion         | Loopback HTTP or Unix socket; bearer token |
 
 CPU 100% means one fully used core. Tune from measured CPU/RSS, scan duration, disk
 rate and retention on representative workloads. `make bench` is a parser benchmark,
 not whole-agent performance evidence. Portal views are bounded recent windows, not
 a complete history; missing/stale telemetry and truncation are surfaced explicitly.
 
-| Collector endpoint | Access | Meaning |
-| --- | --- | --- |
-| `GET /healthz` | Local; no token | Storage pipeline has not failed |
-| `GET /readyz` | Bearer token | Queue and enabled collector readiness |
-| `GET /metrics` | Bearer token | Queue, written/synced/dropped records and collector metrics |
+| Collector endpoint | Access          | Meaning                                                     |
+| ------------------ | --------------- | ----------------------------------------------------------- |
+| `GET /healthz`     | Local; no token | Storage pipeline has not failed                             |
+| `GET /readyz`      | Bearer token    | Queue and enabled collector readiness                       |
+| `GET /metrics`     | Bearer token    | Queue, written/synced/dropped records and collector metrics |
 
 A ready collector may still have partial metadata/read failures. Inspect counters.
 Best-effort process/Docker samples can be dropped under overload or lost on a crash.
@@ -327,6 +348,7 @@ kiwidefender/
 ├── assets/                    # Shared kiwi shield branding
 ├── cmd/kiwidefender/           # Collector
 ├── cmd/kiwidefender-portal/    # Optional local console
+├── cmd/kiwidefender-scan/      # Native Go dependency scanner
 ├── internal/portal/            # Findings, encrypted settings, API and embedded UI
 ├── internal/                   # Procfs, Docker, ingestion and local storage
 ├── pkg/agentcall/              # Explicit Go instrumentation
@@ -337,7 +359,8 @@ kiwidefender/
 
 ```sh
 make check          # Race tests, vet, collector and portal smoke/recovery
-make portal-test    # Portal authentication, import, triage, vault and restart
+make scanner        # Build the native KiwiDefender dependency scanner
+make portal-test    # Portal authentication, appliance ingestion, triage, vault and restart
 make portal-browser # Playwright browser checks; install tools as documented
 make docker-test    # Real Docker workload and call correlation
 make fuzz           # Bounded parser and policy fuzzing
@@ -366,11 +389,12 @@ The portal only sends approved finding fields to a provider on explicit request.
 
 Process polling misses workloads that live entirely between scans. Docker replay is
 best effort; hidden cgroups or short-lived processes may leave calls unmatched. The
-portal's imported reports are not independently attested or automatically rescanned.
+appliance reports are authenticated but not independently attested; a credential holder
+can submit false contents or tags.
 
 Native macOS/Windows collection, eBPF lifecycle capture, network flow monitoring,
-OTLP adapters, automatic remediation, fleet management, SSO/RBAC, automatic scan
-scheduling, central export, and a persistent process/call graph are not implemented.
+OTLP adapters, automatic remediation, SSO/RBAC, index replication, and a persistent
+process/call graph are not implemented.
 Docker Desktop does not make this a native macOS/Windows host monitor.
 
 Operate only on authorised workloads. Read [architecture](docs/architecture.md),

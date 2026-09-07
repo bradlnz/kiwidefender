@@ -1,0 +1,36 @@
+[Unit]
+Description=KiwiDefender scanner and telemetry appliance
+After=network-online.target kiwidefender.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=kiwidefender
+Group=kiwidefender
+EnvironmentFile=/etc/kiwidefender-appliance/environment
+ExecStart=/usr/local/bin/kiwidefender-scan --index-url=${KIWIDEFENDER_INDEX_URL} --token-file=/etc/kiwidefender-appliance/token --ca-file=${KIWIDEFENDER_INDEX_CA} --events-dir=/var/lib/kiwidefender --spool-dir=/var/lib/kiwidefender-appliance --docker-socket=${KIWIDEFENDER_DOCKER_SOCKET} --tag environment=${KIWIDEFENDER_ENVIRONMENT} --tag region=${KIWIDEFENDER_REGION}
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=35
+StateDirectory=kiwidefender-appliance
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+ReadOnlyPaths=/var/lib/kiwidefender
+LimitNOFILE=512
+MemoryMax=512M
+TasksMax=128
+
+[Install]
+WantedBy=multi-user.target

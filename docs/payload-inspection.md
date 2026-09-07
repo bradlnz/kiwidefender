@@ -143,7 +143,7 @@ Use OWASP ASVS to turn application-specific requirements into release tests.
 | --- | --- | --- |
 | A01 Broken Access Control | Inline scope, tenant, action and identity denials | Object ownership, CSRF, SSRF-aware outbound guards and cross-tenant application tests |
 | A02 Security Misconfiguration | Strict profiles, unsupported media rejection, existing hardened templates | Cluster/app configuration assessment and deployment verification |
-| A03 Software Supply Chain Failures | Existing imported scanner evidence, CI vulnerability scanning | Package provenance, dependency/image attestation and continuous scanner coverage |
+| A03 Software Supply Chain Failures | Existing appliance scanner evidence, CI vulnerability scanning | Package provenance, dependency/image attestation and continuous scanner coverage |
 | A04 Cryptographic Failures | Existing encrypted provider settings; no credentials in decision payloads | Application TLS/key/password protocols and key lifecycle review |
 | A05 Injection | Selected opt-in syntax signals; parser limits; explicit tool permissions | CRS integration, sink-level guards, parameterized queries, output encoding and tuned regression corpus |
 | A06 Insecure Design | Explicit trust boundaries and per-action default deny | Business-logic threat models and abuse-case tests; not inferable from one request |

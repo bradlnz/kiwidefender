@@ -35,7 +35,12 @@ func testStore(t *testing.T) *Store {
 // All advisory IDs and package data here are synthetic test fixtures, not claims
 // about a real package or deployed workload.
 func report(artifact string) []byte {
-	b, _ := json.Marshal(map[string]any{"SchemaVersion": 2, "ArtifactName": artifact, "ArtifactType": "container_image", "CreatedAt": time.Now().UTC().Truncate(time.Second), "Metadata": map[string]any{"ImageID": "sha256:test"}, "Results": []any{map[string]any{"Target": "test-os", "Vulnerabilities": []any{map[string]string{"VulnerabilityID": "TEST-ADVISORY-001", "PkgName": "example-package", "InstalledVersion": "1.0", "FixedVersion": "1.1", "Severity": "HIGH", "SeveritySource": "test-fixture", "Title": "<script>window.pwned=true</script>", "Description": "must-not-retain-description", "PrimaryURL": "javascript:alert(1)"}}, "Secrets": []any{map[string]string{"Match": "must-not-retain-secret"}}}}})
+	b, _ := json.Marshal(map[string]any{"format": "kiwidefender.scan/v1", "artifact": artifact, "artifact_type": "container_image", "image_id": "sha256:test", "scanned_at": time.Now().UTC().Truncate(time.Second), "source": "kiwidefender_osv", "scanner_version": "test", "packages": 1, "findings": []any{map[string]string{"advisory": "TEST-ADVISORY-001", "severity": "HIGH", "severity_source": "OSV", "package": "example-package", "installed": "1.0", "fixed": "1.1", "title": "<script>window.pwned=true</script>", "url": "javascript:alert(1)", "target": "test-os"}}})
+	return b
+}
+
+func nativeReport(artifact string) []byte {
+	b, _ := json.Marshal(map[string]any{"format": "kiwidefender.scan/v1", "artifact": artifact, "artifact_type": "go_module", "scanned_at": time.Now().UTC().Truncate(time.Second), "source": "kiwidefender_osv", "scanner_version": "test", "packages": 1, "findings": []any{map[string]string{"advisory": "TEST-ADVISORY-002", "severity": "HIGH", "severity_source": "OSV", "package": "example.test/dependency", "installed": "v1.0.0", "fixed": "v1.1.0", "title": "synthetic native finding", "url": "https://osv.dev/vulnerability/TEST-ADVISORY-002", "target": "go.mod"}}})
 	return b
 }
 func TestVaultEncryptionPersistenceAndRedaction(t *testing.T) {
@@ -104,27 +109,23 @@ func TestVaultUnsafeStateAndInput(t *testing.T) {
 		t.Fatal("modified unrelated file")
 	}
 }
-func TestFindingsImportTriageAndPersistence(t *testing.T) {
+func TestFindingsUpdateTriageAndPersistence(t *testing.T) {
 	s := testStore(t)
 	b := report("fixture:v1")
-	scan, err := ParseTrivy(b)
+	scan, err := ParseReport(b, "appliance-test")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(scan.Findings) != 1 || scan.Findings[0].URL != "" {
-		t.Fatal("bad import")
+		t.Fatal("bad scan")
 	}
-	clean, _ := json.Marshal(scan)
-	if bytes.Contains(clean, []byte("must-not-retain")) {
-		t.Fatal("raw report content retained")
-	}
-	if changed, err := s.Import(scan); err != nil || !changed {
+	if changed, err := s.ApplyScan(scan); err != nil || !changed {
 		t.Fatal(err)
 	}
 	if err := s.Triage(scan.Findings[0].ID, "investigating"); err != nil {
 		t.Fatal(err)
 	}
-	if changed, err := s.Import(scan); err != nil || changed {
+	if changed, err := s.ApplyScan(scan); err != nil || changed {
 		t.Fatal("duplicate report changed state")
 	}
 	f, ok := s.Finding(scan.Findings[0].ID)
@@ -144,28 +145,75 @@ func TestFindingsImportTriageAndPersistence(t *testing.T) {
 	if !ok || got.Status != "investigating" {
 		t.Fatal("triage not persisted")
 	}
-	if err := re.DeleteScan(scan.ID); err != nil {
+}
+
+func TestNativeScanReport(t *testing.T) {
+	scan, err := ParseReport(nativeReport("example.test/app"), "appliance-test")
+	if err != nil {
 		t.Fatal(err)
 	}
-	fs, scans, _ := re.Findings()
-	if len(fs) != 0 || len(scans) != 0 || len(re.data.Triage) != 0 {
-		t.Fatal("scan deletion incomplete")
+	if scan.Source != "kiwidefender_osv" || scan.Packages != 1 || len(scan.Findings) != 1 || scan.Findings[0].Status != "open" || scan.Findings[0].URL == "" {
+		t.Fatal(scan)
+	}
+	var unsafe map[string]any
+	json.Unmarshal(nativeReport("example.test/app"), &unsafe)
+	unsafe["id"] = "forged"
+	b, _ := json.Marshal(unsafe)
+	if _, err := ParseReport(b, "appliance-test"); err == nil {
+		t.Fatal("scanner-controlled report id accepted")
+	}
+}
+func TestAuthenticatedApplianceIngestionAndTags(t *testing.T) {
+	store := testStore(t)
+	token := strings.Repeat("a", 64)
+	path := filepath.Join(t.TempDir(), "appliances.json")
+	b, _ := json.Marshal(map[string]string{"edge-01": token})
+	if err := os.WriteFile(path, b, 0600); err != nil {
+		t.Fatal(err)
+	}
+	handler, err := NewIngest(store, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload map[string]any
+	_ = json.Unmarshal(nativeReport("example.test/app"), &payload)
+	payload["tags"] = map[string]string{"environment": "production", "region": "brisbane"}
+	b, _ = json.Marshal(payload)
+	req := httptest.NewRequest(http.MethodPost, "/v1/scans", bytes.NewReader(b))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("ingest: %d %s", w.Code, w.Body.String())
+	}
+	findings, scans, _ := store.Findings()
+	if len(findings) != 1 || len(scans) != 1 || findings[0].ApplianceID != "edge-01" || findings[0].Tags["environment"] != "production" || scans[0].ApplianceID != "edge-01" {
+		t.Fatal("authenticated identity or tags were not indexed")
+	}
+	req = httptest.NewRequest(http.MethodPost, "/v1/scans", bytes.NewReader(b))
+	req.Header.Set("Authorization", "Bearer "+strings.Repeat("b", 64))
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatal("invalid appliance token accepted")
 	}
 }
 func TestReportValidationAndOlderScans(t *testing.T) {
-	for _, b := range [][]byte{[]byte(`{}`), []byte(`{"SchemaVersion":1,"ArtifactName":"a"}`), []byte(`null`), []byte(`{invalid`), bytes.Repeat([]byte{' '}, (8<<20)+1)} {
-		if _, err := ParseTrivy(b); err == nil {
+	for _, b := range [][]byte{[]byte(`{}`), []byte(`{"format":"kiwidefender.scan/v2"}`), []byte(`null`), []byte(`{invalid`), bytes.Repeat([]byte{' '}, (8<<20)+1)} {
+		if _, err := ParseReport(b, "appliance-test"); err == nil {
 			t.Fatal("invalid report accepted")
 		}
 	}
 	s := testStore(t)
-	scan, _ := ParseTrivy(report("test"))
-	if _, err := s.Import(scan); err != nil {
+	scan, _ := ParseReport(report("test"), "appliance-test")
+	if _, err := s.ApplyScan(scan); err != nil {
 		t.Fatal(err)
 	}
 	scan.ID = "other"
 	scan.ScannedAt = scan.ScannedAt.Add(-time.Hour)
-	if _, err := s.Import(scan); err == nil {
+	if _, err := s.ApplyScan(scan); err == nil {
 		t.Fatal("older scan replaced current evidence")
 	}
 	if advisoryURL("https://nvd.nist.gov/vuln/detail/TEST") == "" || advisoryURL("https://evil.invalid/CVE-foo") != "" || advisoryURL("https://user:pass@nvd.nist.gov/") != "" {
@@ -174,25 +222,25 @@ func TestReportValidationAndOlderScans(t *testing.T) {
 }
 func TestScanCapacityAndSameArtifactReplacement(t *testing.T) {
 	s := testStore(t)
-	for i := 0; i < 32; i++ {
-		scan, _ := ParseTrivy(report(fmt.Sprint("fixture", i)))
-		if _, err := s.Import(scan); err != nil {
+	for i := 0; i < maxScans; i++ {
+		scan, _ := ParseReport(report(fmt.Sprint("fixture", i)), "appliance-test")
+		if _, err := s.ApplyScan(scan); err != nil {
 			t.Fatal(err)
 		}
 	}
-	extra, _ := ParseTrivy(report("extra"))
-	if _, err := s.Import(extra); err == nil {
+	extra, _ := ParseReport(report("extra"), "appliance-test")
+	if _, err := s.ApplyScan(extra); err == nil {
 		t.Fatal("unbounded scans")
 	}
 	old := s.data.Scans[0]
 	old.ID = "replacement"
 	old.ScannedAt = old.ScannedAt.Add(time.Minute)
 	old.Findings = nil
-	if _, err := s.Import(old); err != nil {
+	if _, err := s.ApplyScan(old); err != nil {
 		t.Fatal(err)
 	}
 	fs, scans, _ := s.Findings()
-	if len(scans) != 32 || len(fs) != 31 {
+	if len(scans) != maxScans || len(fs) != maxScans-1 {
 		t.Fatal("bad replacement")
 	}
 }
@@ -332,8 +380,8 @@ func TestAIConsentEvidenceAndCredentialRedaction(t *testing.T) {
 	if requests != 0 {
 		t.Fatal("saving key caused network call")
 	}
-	scan, _ := ParseTrivy(report("private-artifact"))
-	s.store.Import(scan)
+	scan, _ := ParseReport(report("private-artifact"), "appliance-test")
+	s.store.ApplyScan(scan)
 	input := map[string]any{"provider": "openai", "finding_id": scan.Findings[0].ID, "consent": false}
 	if requestServer(s, "POST", "/api/findings/explain", input, cookie, csrf).Code != 400 || requests != 0 {
 		t.Fatal("AI without consent")
@@ -463,14 +511,14 @@ func TestTailRejectsSymlinkAndBoundsBadLines(t *testing.T) {
 		t.Fatal("bad record not bounded")
 	}
 }
-func FuzzTrivyImport(f *testing.F) {
-	f.Add([]byte(`{"SchemaVersion":2,"ArtifactName":"fixture","Results":[]}`))
+func FuzzNativeReport(f *testing.F) {
+	f.Add(nativeReport("fixture"))
 	f.Add([]byte(`null`))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		if len(b) > 65536 {
 			t.Skip()
 		}
-		scan, err := ParseTrivy(b)
+		scan, err := ParseReport(b, "appliance-test")
 		if err == nil && (scan.ID == "" || len(scan.Findings) > 5000) {
 			t.Fatal("invalid successful parse")
 		}

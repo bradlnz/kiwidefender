@@ -2,18 +2,21 @@
 
 The optional `kiwidefender-portal` executable is a **local, single-administrator web
 console**. It runs independently of the collector and does not receive the Docker
-socket or execute scanners, shell commands, tools, or remediation actions.
+socket or execute scanners or remediation. Local AI can invoke the fixed Codex,
+Claude or Gemini CLI with tools disabled for an explicitly requested explanation.
 
 ## What is implemented
 
-| View | Data and controls |
-| --- | --- |
-| Overview | Unresolved scanner finding counts, recent process/container counts, telemetry freshness and portal storage health |
-| Findings | Import Trivy JSON vulnerability reports; search/filter by severity and status; inspect affected package, installed/fixed versions and source advisory; persistent manual triage |
-| Processes / Containers | Bounded recent observations from the collector's JSONL, not direct process or Docker control |
-| Agent calls | Most recent instrumented calls, duration, status, and self-reported process correlation |
-| AI settings | OpenAI and Anthropic API keys, model selection, enable/disable, model-access test, key replacement and local deletion |
-| Activity log | Latest 500 administrative operations and outbound AI request intents; no keys or model outputs |
+| View                   | Data and controls                                                                                                                             |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Overview               | Unresolved scanner finding counts, recent process/container counts, telemetry freshness and portal storage health                             |
+| Findings               | Search native appliance scans by appliance, tag, artifact, package, advisory, severity and status; inspect evidence and persist manual triage |
+| Fleet index            | Server-side paginated inventory/runtime search, exact tags, record inspection and appliance freshness                                         |
+| OS patches             | Host package versions, advisory-reported security fixes and observed OS package version changes between scans                                  |
+| Processes / Containers | Bounded recent observations from the collector's JSONL, not direct process or Docker control                                                  |
+| Agent calls            | Most recent instrumented calls, duration, status, and self-reported process correlation                                                       |
+| AI settings            | OpenAI and Anthropic API keys, model selection, enable/disable, model-access test, key replacement and local deletion                         |
+| Activity log           | Latest 500 administrative operations and outbound AI request intents; no keys or model outputs                                                |
 
 No fake findings, invented risk scores, or demo runtime counts are shown. An empty
 scan collection is **not scanned**, not a declaration that the host is safe.
@@ -54,41 +57,90 @@ plain loopback HTTP uses HttpOnly/SameSite=Strict cookies without Secure. Never 
 that HTTP mode across an unencrypted network. A loopback listener is not isolation
 from other programs running on the same machine.
 
-## Import vulnerability evidence
+## Connect scanner appliances
 
-Use an independently installed, trusted, up-to-date scanner. For example:
+The portal owns the central index. Its separate ingestion listener accepts native
+scan reports, runtime batches and heartbeats. There is no file import or Trivy path. Provision
+one random token per appliance; the server derives appliance identity from that token,
+not from report JSON.
 
-```sh
-# Replace IMAGE_REFERENCE with an image you are authorised to scan.
-trivy image --scanners vuln --format json --output report.json IMAGE_REFERENCE
+```json
+{ "edge-01": "replace-with-a-random-32-or-more-character-token" }
 ```
 
-Choose **Findings → Import scan** and select the report. The portal accepts Trivy
-schema-2 JSON, up to 8 MiB, 5,000 total normalised findings, and 32 distinct latest
-artifact/type reports. Reports replace the previous snapshot for that artifact;
-older timestamped reports are rejected. Reimporting the same normalised report is
-idempotent. Existing triage carries forward only for the same advisory/package/
-installed-version/path identity. Deleting a report also deletes its associated
-triage. Unchanged vulnerabilities can therefore retain an operator's resolved or
-accepted-risk status on a new scan; review these decisions rather than assuming
-the scanner verified a fix.
+Keep that JSON file mode 0600 in a 0700 directory, then add these portal flags:
 
-Only selected vulnerability fields are retained. Arbitrary descriptions, secret
-scanner matches, image configuration and raw report bodies are discarded. Metadata
-labels themselves can still contain sensitive information; this is not a universal
-secret scrubber. Report signatures, complete scanner coverage and image-to-running-
-container identity are **not independently verified**. Mutable image tags can point
-to a different image after scanning. Imported timestamps and image IDs are evidence
-provided by the uploader, not an attestation.
+```sh
+--ingest-listen=127.0.0.1:4330 \
+--appliance-tokens-file=./portal-secrets/appliances.json
+```
 
-Statuses are `open`, `investigating`, `accepted_risk`, and `resolved`. Changing status
-never changes the workload. Severity is scanner-reported; it is not an exploitability
-assessment. No automatic scan scheduler, dependency inventory collector, or continuous
-CVE database synchronization is implemented in this portal version.
+Non-loopback ingestion refuses to start without `--ingest-tls-cert` and
+`--ingest-tls-key`. On each Linux appliance, install the scanner and its own private
+token file, then run it continuously:
+
+```sh
+./bin/kiwidefender-scan \
+  --index-url=https://index.example:4330 \
+  --token-file=/etc/kiwidefender/scanner.token \
+  --docker-socket=/var/run/docker.sock \
+  --tag environment=production \
+  --tag region=brisbane
+```
+
+The scanner detects Linux package databases independently of distro branding:
+dpkg, apk, pacman, RPM, XBPS, Portage, Slackware, opkg, pkgsrc and supported native
+profile/application queries. Optional Docker container filesystems and a Go module
+supplied with `--go-dir` are also supported. Inventory is broader than advisory
+matching; missing coverage is explicit. See the [coverage and deployment guide](fleet.md)
+for the exact support matrix, durable spool, telemetry forwarding, TLS and rotation.
+Reports run hourly by default. Environment proxies and redirects are disabled.
+Bounded `key=value` tags support exact server-side filters and pagination.
+
+Reports replace the previous snapshot for the same authenticated appliance and
+artifact; older reports are acknowledged as superseded and duplicates are idempotent.
+The index uses one crash-safe local snapshot capped at 256 latest appliance/artifact
+scans, 100,000 packages, 25,000 findings, 50,000 runtime/history records and 64 MiB.
+Retention, stale heartbeat and removed-artifact handling are described in the fleet guide.
+
+Only selected inventory, vulnerability and runtime fields are retained. Tags and artifact names can still
+contain sensitive metadata. A valid appliance token can submit false scan contents and
+tags; authentication is identity, not host attestation. Mutable image tags can point to
+a different image after scanning. Statuses are `open`, `investigating`, `accepted_risk`,
+and `resolved`; changing status never changes a workload. The scanner schedules
+collection, while the portal does not execute scanners or remediation.
 
 ## Configure AI providers
 
-In **AI settings**, enter the provider API key and a model ID accessible to that key.
+Local runs detect the current portal user's authenticated Codex, Claude and Gemini
+CLIs by default, in that preference order. The first detected login is selected for
+explanations; the operator can choose another available provider. No API key is
+needed for these local providers. The CLI uses its default model and its account's
+access, allowance and provider policies. A detected login is not a verified paid
+subscription or a guarantee of remaining quota. Gemini detection checks its selected
+Google-login method and the presence of its cache; the first request verifies access.
+
+Sign in using the CLI, then restart the portal to detect it. CLI credentials stay
+in their existing stores; KiwiDefender does not copy OAuth tokens into its vault or
+send them to the browser. Start the portal as your own user to use your desktop
+logins. The dedicated systemd service user cannot inherit them through `sudo`, and
+the appliance installer does not copy desktop credentials. Use `--local-ai=false`
+to disable CLI detection and execution completely.
+
+Local requests run in temporary directories with fixed arguments, a restricted
+environment, tools/hooks/extensions disabled, no repository context, bounded output
+and a 90-second timeout. Current CLI versions supporting these restrictions are
+required; unsupported flags fail the request. CLI-managed account refresh and
+provider requests still require network access. No automatic provider fallback is
+performed after a failed request. Codex and Claude sessions are ephemeral; Gemini
+may retain session data in its own CLI store under its normal policies.
+
+The supported interfaces are documented by [Codex](https://developers.openai.com/codex/noninteractive),
+[Claude Code](https://code.claude.com/docs/en/cli-reference) and
+[Gemini CLI](https://geminicli.com/docs/get-started/authentication/).
+
+For explicit API billing instead, in **AI settings** enter an OpenAI or Anthropic
+API key and a model ID accessible to that key.
 Keys are write-only through the API: later reads return only configured/enabled flags,
 model and update time. Leave the replacement-key field blank to retain the saved key.
 Saving settings makes **no provider call**. Enable a provider before testing it or
@@ -98,13 +150,14 @@ it does not guarantee a particular model supports all inference settings or has 
 A finding explanation requires a second, explicit confirmation after previewing the
 exact evidence fields: advisory ID, package name, installed version, reported fixed
 version, severity and severity source. Artifact names, filesystem paths, titles,
-descriptions, event logs and other provider keys are omitted. Fixed provider HTTPS
-hosts are used; custom endpoints, environment proxies and redirects are disabled.
-No tool access is supplied to a model. Treat all AI output as unverified advice;
+descriptions, event logs and other provider keys are omitted. Direct API requests use
+fixed provider HTTPS hosts; custom endpoints, environment proxies and redirects are
+disabled. Local CLIs retain their own authentication transport. Model tools are
+disabled. Treat all AI output as unverified advice;
 it is rendered as plain text, never persisted as evidence and never executed.
 
 OpenAI uses the Responses API with `store=false`; Anthropic uses the Messages API.
-Provider retention policies still apply. Output is capped at 1,200 tokens, requests
+Provider retention policies still apply. Direct API output is capped at 1,200 tokens, requests
 at 25 seconds, concurrency at two, and total provider operations at five/minute.
 Some reasoning models can exhaust that output budget before producing visible text.
 No automatic retries are made. Provider charges can apply; this is not a currency-
@@ -135,11 +188,12 @@ logout. Requests require strict Host/origin checks; state changes require sessio
 CSRF tokens and JSON. Login attempts are limited to 10/minute globally, mutations to
 120/minute, HTTP connections to 64 and active API handlers to 16. There are no CORS
 permissions, third-party browser scripts, browser-stored keys or anonymous data APIs.
-No multi-user accounts, SSO, RBAC or multi-tenant/fleet isolation is implemented.
+No multi-user accounts, SSO, RBAC or hostile-tenant isolation is implemented.
+Ingestion identities separate appliances, but the administrator sees the whole fleet.
 
 ## Telemetry and deployment limits
 
-The reader tails `events.jsonl` once per second with an 8-MiB/tick read budget,
+The local-view reader tails `events.jsonl` once per second with an 8-MiB/tick read budget,
 32-KiB record limit, 5,000 recent processes, 2,000 recent containers and 1,000 calls.
 It starts at the last 8 MiB of the active file; it is not a historical query engine.
 Processes/containers expire after two minutes without observations, including when
@@ -176,12 +230,12 @@ python3 -m venv /tmp/kdf-browser
 ```
 
 The browser harness uses clearly labelled synthetic scan fixtures, not real findings.
-It exercises desktop/mobile navigation, XSS-safe rendering, scan import, triage, saved
+It exercises desktop/mobile navigation, XSS-safe rendering, appliance ingestion, triage, saved
 key redaction and logout. API/provider tests never use real provider credentials.
 
 ## Primary references
 
-- [Trivy reporting](https://trivy.dev/docs/latest/configuration/reporting/)
+- [OSV API](https://google.github.io/osv.dev/api/)
 - [OWASP secrets management](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html)
 - [OWASP session management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
 - [OWASP CSRF prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)

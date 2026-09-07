@@ -1,5 +1,5 @@
 // Package portal implements an optional local, single-administrator console.
-// It deliberately has no Docker socket client or process execution capability.
+// It has no Docker socket client; optional AI runs only fixed local CLI commands.
 package portal
 
 import (
@@ -21,7 +21,14 @@ import (
 	"github.com/bradlnz/kiwidefender/internal/localio"
 )
 
-const maxStateBytes = 16 << 20
+const (
+	// ponytail: one crash-safe snapshot is enough for the first fleet; move scan
+	// documents to a database when these measured fleet limits are insufficient.
+	maxStateBytes = 64 << 20
+	maxScans      = 256
+	maxFindings   = 25000
+	maxPackages   = 100000
+)
 
 var modelName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$`)
 
@@ -39,6 +46,7 @@ type Provider struct {
 	Configured bool      `json:"configured"`
 	Enabled    bool      `json:"enabled"`
 	UpdatedAt  time.Time `json:"updated_at"`
+	Local      bool      `json:"local,omitempty"`
 }
 type Audit struct {
 	At     time.Time `json:"at"`
@@ -46,10 +54,12 @@ type Audit struct {
 	Object string    `json:"object"`
 }
 type state struct {
-	Version int               `json:"version"`
-	Scans   []Scan            `json:"scans"`
-	Triage  map[string]string `json:"triage"`
-	Audit   []Audit           `json:"audit"`
+	Version    int                  `json:"version"`
+	Scans      []Scan               `json:"scans"`
+	Triage     map[string]string    `json:"triage"`
+	Audit      []Audit              `json:"audit"`
+	Records    []Document           `json:"records,omitempty"`
+	Appliances map[string]Appliance `json:"appliances,omitempty"`
 }
 type Store struct {
 	mu          sync.RWMutex
@@ -59,6 +69,7 @@ type Store struct {
 	credentials map[string]credential
 	data        state
 	failed      bool
+	index       *SearchIndex
 }
 
 // OpenStore requires a separately provisioned 256-bit encryption key. Keep it
@@ -100,14 +111,15 @@ func OpenStore(dir string, key []byte) (*Store, error) {
 	}()
 	b, err := readPrivate(filepath.Join(dir, "state.json"), maxStateBytes)
 	if err == nil {
-		if json.Unmarshal(b, &s.data) != nil || s.data.Version != 1 || len(s.data.Scans) > 32 || len(s.data.Audit) > 500 {
+		if json.Unmarshal(b, &s.data) != nil || s.data.Version != 1 || len(s.data.Scans) > maxScans || len(s.data.Audit) > 500 {
 			return nil, errors.New("invalid portal state")
 		}
-		total := 0
+		total, packages := 0, 0
 		for _, scan := range s.data.Scans {
 			total += len(scan.Findings)
+			packages += len(scan.Inventory)
 		}
-		if total > 5000 || len(s.data.Triage) > 5000 {
+		if total > maxFindings || packages > maxPackages || len(s.data.Triage) > maxFindings {
 			return nil, errors.New("portal state exceeds limits")
 		}
 		if s.data.Triage == nil {
@@ -136,6 +148,12 @@ func OpenStore(dir string, key []byte) (*Store, error) {
 		}
 	} else if !os.IsNotExist(err) {
 		return nil, err
+	}
+	if s.data.Appliances == nil {
+		s.data.Appliances = map[string]Appliance{}
+	}
+	if len(s.data.Records) > 50000 || len(s.data.Appliances) > 1024 {
+		return nil, errors.New("fleet state exceeds limits")
 	}
 	success = true
 	return s, nil
@@ -294,6 +312,7 @@ func (s *Store) recordLocked(action, object string) error {
 		return err
 	}
 	s.data = next
+	s.index = nil
 	return nil
 }
 func (s *Store) Record(action, object string) error {

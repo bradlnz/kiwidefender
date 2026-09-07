@@ -106,7 +106,7 @@ Local detection/classification can supply evidence, but deterministic guards rem
 
 Baseline taxonomy: **OWASP Top 10:2025**, the current released web application list reviewed on 6 September 2026. This is an awareness taxonomy, not ten payload signatures and not a product certification. SSRF is included under A01 in this edition. Map concrete controls to versioned ASVS requirements and executable acceptance tests as they are implemented.
 
-**Every control below is a target, not a claim of complete implemented coverage.** Existing scanner-report import and portal hardening do not establish protection for a connected application's requests.
+**Every control below is a target, not a claim of complete implemented coverage.** Existing scanner ingestion and portal hardening do not establish protection for a connected application's requests.
 
 | OWASP category | KiwiDefender target | Evidence/dependency beyond a generic request filter |
 | --- | --- | --- |

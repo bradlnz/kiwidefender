@@ -1,92 +1,146 @@
 package portal
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/url"
 	"sort"
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/bradlnz/kiwidefender/internal/scanner"
 )
 
 type Finding struct {
-	ID             string `json:"id"`
-	Advisory       string `json:"advisory"`
-	Severity       string `json:"severity"`
-	SeveritySource string `json:"severity_source"`
-	Package        string `json:"package"`
-	PackagePath    string `json:"package_path,omitempty"`
-	Installed      string `json:"installed"`
-	Fixed          string `json:"fixed,omitempty"`
-	Title          string `json:"title"`
-	URL            string `json:"url,omitempty"`
-	Target         string `json:"target"`
-	Artifact       string `json:"artifact"`
-	Status         string `json:"status"`
+	ID             string            `json:"id"`
+	Advisory       string            `json:"advisory"`
+	Severity       string            `json:"severity"`
+	SeveritySource string            `json:"severity_source"`
+	Package        string            `json:"package"`
+	PackagePath    string            `json:"package_path,omitempty"`
+	Installed      string            `json:"installed"`
+	Fixed          string            `json:"fixed,omitempty"`
+	Title          string            `json:"title"`
+	URL            string            `json:"url,omitempty"`
+	Target         string            `json:"target"`
+	Artifact       string            `json:"artifact"`
+	ApplianceID    string            `json:"appliance_id"`
+	Tags           map[string]string `json:"tags,omitempty"`
+	Status         string            `json:"status"`
 }
 type Scan struct {
-	ID           string    `json:"id"`
-	Artifact     string    `json:"artifact"`
-	ArtifactType string    `json:"artifact_type"`
-	ImageID      string    `json:"image_id,omitempty"`
-	ScannedAt    time.Time `json:"scanned_at"`
-	ImportedAt   time.Time `json:"imported_at"`
-	Source       string    `json:"source"`
-	Findings     []Finding `json:"findings"`
+	Format         string            `json:"format,omitempty"`
+	ID             string            `json:"id"`
+	Artifact       string            `json:"artifact"`
+	ArtifactType   string            `json:"artifact_type"`
+	ApplianceID    string            `json:"appliance_id,omitempty"`
+	ImageID        string            `json:"image_id,omitempty"`
+	ScannedAt      time.Time         `json:"scanned_at"`
+	ReceivedAt     time.Time         `json:"received_at"`
+	Source         string            `json:"source"`
+	ScannerVersion string            `json:"scanner_version,omitempty"`
+	Tags           map[string]string `json:"tags,omitempty"`
+	Packages       int               `json:"packages"`
+	Warnings       []string          `json:"warnings,omitempty"`
+	Findings       []Finding         `json:"findings"`
+	Inventory      []scanner.Package `json:"inventory,omitempty"`
+	Coverage       string            `json:"coverage,omitempty"`
 }
 
-// Only explicitly selected vulnerability fields are persisted. Raw reports may
-// contain secrets, arbitrary descriptions and image configuration; discard them.
-func ParseTrivy(b []byte) (Scan, error) {
-	var raw struct {
-		SchemaVersion              int
-		ArtifactName, ArtifactType string
-		CreatedAt                  time.Time
-		Metadata                   struct{ ImageID string }
-		Results                    []struct {
-			Target          string
-			Vulnerabilities []struct {
-				VulnerabilityID, PkgName, PkgPath, InstalledVersion, FixedVersion, Severity, SeveritySource, Title, PrimaryURL string
-			}
-		}
-	}
+func ParseReport(b []byte, applianceID string) (Scan, error) {
 	fail := func() (Scan, error) {
-		return Scan{}, errors.New("expected a Trivy schema-2 JSON vulnerability report within import limits")
+		return Scan{}, errors.New("expected a KiwiDefender scan/v1 report within ingestion limits")
 	}
-	if len(b) > 8<<20 || json.Unmarshal(b, &raw) != nil || raw.SchemaVersion != 2 || raw.ArtifactName == "" || len(raw.Results) > 2048 {
+	if len(b) > 8<<20 {
 		return fail()
 	}
-	if len(raw.ArtifactName) > 512 || len(raw.ArtifactType) > 64 || raw.CreatedAt.After(time.Now().Add(5*time.Minute)) {
+	var scan Scan
+	decoder := json.NewDecoder(bytes.NewReader(b))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&scan) != nil || decoder.Decode(&struct{}{}) != io.EOF || scan.Format != "kiwidefender.scan/v1" || scan.Source != "kiwidefender_osv" || scan.ID != "" || scan.ApplianceID != "" || !scan.ReceivedAt.IsZero() || applianceID == "" || len(applianceID) > 128 || scan.Artifact == "" || len(scan.Artifact) > 512 || !validArtifactType(scan.ArtifactType) || len(scan.ImageID) > 256 || scan.ScannedAt.IsZero() || scan.ScannedAt.After(time.Now().Add(5*time.Minute)) || len(scan.ScannerVersion) > 64 || scan.Packages < 0 || scan.Packages > 10000 || len(scan.Tags) > 32 || len(scan.Warnings) > 32 || len(scan.Findings) > 5000 || (scan.Packages == 0 && len(scan.Findings) > 0) {
 		return fail()
 	}
-	scan := Scan{Artifact: label(raw.ArtifactName, 512), ArtifactType: label(raw.ArtifactType, 64), ImageID: label(raw.Metadata.ImageID, 256), ScannedAt: raw.CreatedAt, ImportedAt: time.Now().UTC(), Source: "trivy_import", Findings: []Finding{}}
-	seen := map[string]bool{}
-	for _, result := range raw.Results {
-		for _, v := range result.Vulnerabilities {
-			if len(scan.Findings) >= 5000 || v.VulnerabilityID == "" || v.PkgName == "" || len(v.VulnerabilityID) > 128 || len(v.PkgName) > 256 || len(v.PkgPath) > 512 || len(v.InstalledVersion) > 256 || len(result.Target) > 512 {
-				return fail()
-			}
-			f := Finding{Advisory: label(v.VulnerabilityID, 128), Package: label(v.PkgName, 256), PackagePath: label(v.PkgPath, 512), Installed: label(v.InstalledVersion, 256), Fixed: label(v.FixedVersion, 256), Severity: strings.ToUpper(v.Severity), SeveritySource: label(v.SeveritySource, 64), Title: label(v.Title, 512), URL: advisoryURL(v.PrimaryURL), Target: label(result.Target, 512), Artifact: scan.Artifact, Status: "open"}
-			if severity(f.Severity) == 5 {
-				f.Severity = "UNKNOWN"
-			}
-			f.ID = hashID(scan.Artifact, scan.ArtifactType, f.Target, f.Package, f.PackagePath, f.Installed, f.Advisory)
-			if !seen[f.ID] {
-				scan.Findings = append(scan.Findings, f)
-				seen[f.ID] = true
-			}
+	scan.ApplianceID = label(applianceID, 128)
+	if len(scan.Inventory) > 10000 || scan.Inventory != nil && len(scan.Inventory) != scan.Packages {
+		return fail()
+	}
+	if scan.Coverage != "" && scan.Coverage != "complete" && scan.Coverage != "partial" && scan.Coverage != "unavailable" {
+		return fail()
+	}
+	for _, p := range scan.Inventory {
+		if p.Name == "" || p.Version == "" || len(p.Name) > 256 || len(p.Version) > 256 || len(p.Target) > 512 || len(p.Manager) > 32 || len(p.Ecosystem) > 128 || len(p.Architecture) > 64 || len(p.SourceName) > 256 || len(p.SourceVersion) > 256 {
+			return fail()
 		}
 	}
+	scan.Artifact = label(scan.Artifact, 512)
+	scan.ScannerVersion = label(scan.ScannerVersion, 64)
+	scan.ReceivedAt = time.Now().UTC()
+	for key, value := range scan.Tags {
+		if !validTagKey(key) || value == "" || len(value) > 128 || label(value, 128) != value {
+			return fail()
+		}
+	}
+	for i, warning := range scan.Warnings {
+		if len(warning) > 512 {
+			return fail()
+		}
+		scan.Warnings[i] = label(warning, 512)
+	}
+	seen := map[string]bool{}
+	findings := scan.Findings[:0]
+	for _, f := range scan.Findings {
+		if f.ID != "" || f.Status != "" || f.Artifact != "" || f.ApplianceID != "" || len(f.Tags) > 0 || f.Advisory == "" || f.Package == "" || len(f.Advisory) > 128 || len(f.Package) > 256 || len(f.PackagePath) > 512 || len(f.Installed) > 256 || len(f.Target) > 512 {
+			return fail()
+		}
+		f.Advisory = label(f.Advisory, 128)
+		f.Package = label(f.Package, 256)
+		f.PackagePath = label(f.PackagePath, 512)
+		f.Installed = label(f.Installed, 256)
+		f.Fixed = label(f.Fixed, 256)
+		f.Title = label(f.Title, 512)
+		f.Target = label(f.Target, 512)
+		f.SeveritySource = label(f.SeveritySource, 64)
+		f.Severity = strings.ToUpper(f.Severity)
+		if severity(f.Severity) == 5 {
+			f.Severity = "UNKNOWN"
+		}
+		f.URL = advisoryURL(f.URL)
+		f.Artifact = scan.Artifact
+		f.ApplianceID = scan.ApplianceID
+		f.Tags = scan.Tags
+		f.Status = "open"
+		f.ID = hashID(scan.ApplianceID, scan.Artifact, scan.ArtifactType, f.Target, f.Package, f.PackagePath, f.Installed, f.Advisory)
+		if !seen[f.ID] {
+			findings = append(findings, f)
+			seen[f.ID] = true
+		}
+	}
+	scan.Findings = findings
 	sort.Slice(scan.Findings, func(i, j int) bool { return scan.Findings[i].ID < scan.Findings[j].ID })
-	// Stable normalized identity: repeated imports do not grow history or reset triage.
-	normalized, _ := json.Marshal(struct {
-		Artifact, Type, Image string
-		At                    time.Time
-		Findings              []Finding
-	}{scan.Artifact, scan.ArtifactType, scan.ImageID, scan.ScannedAt, scan.Findings})
+	normalizedScan := scan
+	normalizedScan.ReceivedAt = time.Time{}
+	normalized, _ := json.Marshal(normalizedScan)
 	scan.ID = hashID(string(normalized))
 	return scan, nil
+}
+
+func validTagKey(value string) bool {
+	if len(value) < 1 || len(value) > 64 {
+		return false
+	}
+	for i, c := range value {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '_' && c != '-' && c != '.' || i == 0 && c >= '0' && c <= '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func validArtifactType(value string) bool {
+	return value == "go_module" || value == "linux_host" || value == "container_image"
 }
 func severity(s string) int {
 	switch s {
@@ -122,12 +176,12 @@ func advisoryURL(value string) string {
 		return ""
 	}
 	switch strings.ToLower(u.Hostname()) {
-	case "nvd.nist.gov", "osv.dev", "github.com", "access.redhat.com", "security-tracker.debian.org", "ubuntu.com", "avd.aquasec.com":
+	case "nvd.nist.gov", "osv.dev", "github.com", "access.redhat.com", "security-tracker.debian.org", "ubuntu.com", "security.archlinux.org":
 		return u.String()
 	}
 	return ""
 }
-func (s *Store) Import(scan Scan) (bool, error) {
+func (s *Store) ApplyScan(scan Scan) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	next := s.data
@@ -135,27 +189,37 @@ func (s *Store) Import(scan Scan) (bool, error) {
 	next.Triage = map[string]string{}
 	replacement := -1
 	total := len(scan.Findings)
+	packages := len(scan.Inventory)
 	for i, old := range next.Scans {
 		if old.ID == scan.ID {
 			return false, nil
 		}
-		if old.Artifact == scan.Artifact && old.ArtifactType == scan.ArtifactType {
+		if old.ApplianceID == scan.ApplianceID && old.Artifact == scan.Artifact && old.ArtifactType == scan.ArtifactType {
 			if !scan.ScannedAt.IsZero() && !old.ScannedAt.IsZero() && scan.ScannedAt.Before(old.ScannedAt) {
-				return false, errors.New("report is older than the stored scan for this artifact")
+				return false, ErrOlderScan
 			}
 			replacement = i
 		} else {
 			total += len(old.Findings)
+			packages += len(old.Inventory)
 		}
 	}
-	if total > 5000 || (replacement < 0 && len(next.Scans) >= 32) {
-		return false, errors.New("scan storage limit reached; delete an old scan first")
+	if total > maxFindings || packages > maxPackages || (replacement < 0 && len(next.Scans) >= maxScans) {
+		return false, errors.New("scan storage limit reached")
 	}
 	if replacement >= 0 {
+		old := next.Scans[replacement]
+		changes := patchChanges(old, scan)
+		old.Inventory = nil
+		old.Findings = nil
+		body, _ := json.Marshal(old)
+		next.Records = append(append([]Document(nil), next.Records...), Document{ID: old.ID, Kind: "scan.history", ApplianceID: old.ApplianceID, Tags: old.Tags, ObservedAt: old.ScannedAt, ReceivedAt: old.ReceivedAt, Data: body})
+		next.Records = append(next.Records, changes...)
 		next.Scans[replacement] = scan
 	} else {
 		next.Scans = append(next.Scans, scan)
 	}
+	next.Records = retained(next.Records, time.Now())
 	for _, sc := range next.Scans {
 		for _, f := range sc.Findings {
 			if status, ok := s.data.Triage[f.ID]; ok {
@@ -163,7 +227,7 @@ func (s *Store) Import(scan Scan) (bool, error) {
 			}
 		}
 	}
-	next.Audit = append(append([]Audit(nil), next.Audit...), Audit{At: time.Now().UTC(), Action: "scan.imported", Object: scan.ID})
+	next.Audit = append(append([]Audit(nil), next.Audit...), Audit{At: time.Now().UTC(), Action: "scan.updated", Object: scan.ID})
 	if len(next.Audit) > 500 {
 		next.Audit = next.Audit[len(next.Audit)-500:]
 	}
@@ -175,6 +239,7 @@ func (s *Store) Import(scan Scan) (bool, error) {
 		return false, err
 	}
 	s.data = next
+	s.index = nil
 	return true, nil
 }
 func (s *Store) Findings() ([]Finding, []Scan, []Audit) {
@@ -191,6 +256,7 @@ func (s *Store) Findings() ([]Finding, []Scan, []Audit) {
 		}
 		// Scan summaries do not double the finding payload.
 		sc.Findings = nil
+		sc.Inventory = nil
 		scans = append(scans, sc)
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -236,36 +302,6 @@ func (s *Store) Triage(id, status string) error {
 	s.data.Triage = next
 	if err := s.recordLocked("finding."+status, id); err != nil {
 		s.data.Triage = old
-		return err
-	}
-	return nil
-}
-func (s *Store) DeleteScan(id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	old := s.data
-	next := s.data
-	next.Scans = []Scan{}
-	next.Triage = map[string]string{}
-	found := false
-	for _, scan := range old.Scans {
-		if scan.ID == id {
-			found = true
-			continue
-		}
-		next.Scans = append(next.Scans, scan)
-		for _, f := range scan.Findings {
-			if status, ok := old.Triage[f.ID]; ok {
-				next.Triage[f.ID] = status
-			}
-		}
-	}
-	if !found {
-		return errors.New("scan not found")
-	}
-	s.data = next
-	if err := s.recordLocked("scan.deleted", id); err != nil {
-		s.data = old
 		return err
 	}
 	return nil
