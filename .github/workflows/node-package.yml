@@ -1,0 +1,63 @@
+name: Node npm package
+on:
+  push:
+    paths:
+      - 'sdks/node/**'
+      - 'scripts/npm_package_smoke.mjs'
+      - 'testdata/protection/**'
+      - '.github/workflows/node-package.yml'
+  pull_request:
+    paths:
+      - 'sdks/node/**'
+      - 'scripts/npm_package_smoke.mjs'
+      - 'testdata/protection/**'
+      - '.github/workflows/node-package.yml'
+permissions:
+  contents: read
+concurrency:
+  group: node-package-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  archive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - node: '22'
+            typescript: '5.8.3'
+          - node: '24'
+            typescript: '7.0.2'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - name: Offline SDK setup and all source regressions
+        run: |
+          npm ci --ignore-scripts --offline --prefix sdks/node
+          npm test --prefix sdks/node
+      - name: Isolated test tools (never SDK runtime dependencies)
+        env:
+          TS_VERSION: ${{ matrix.typescript }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/npm-test-tools"
+          printf '{"name":"private-sdk-test-tools","private":true}' > "$RUNNER_TEMP/npm-test-tools/package.json"
+          npm install --prefix "$RUNNER_TEMP/npm-test-tools" --ignore-scripts --no-audit --no-fund --save-exact \
+            "typescript@$TS_VERSION" express@5.2.1 @types/express@5.0.3 @types/node@22.15.30
+      - name: Verify packed bytes, clean install, types, and real Express protection
+        env:
+          KIWIDEFENDER_NPM_TEST_TOOLS: ${{ runner.temp }}/npm-test-tools
+          KIWIDEFENDER_TSC: ${{ runner.temp }}/npm-test-tools/node_modules/.bin/tsc
+        run: node scripts/npm_package_smoke.mjs
+      - name: Preserve private package and evidence (no registry publish)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: node-npm-${{ matrix.node }}
+          path: dist/npm/
+          if-no-files-found: error
+          retention-days: 14

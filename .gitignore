@@ -18,3 +18,6 @@ __pycache__/
 /sdks/ruby/log/
 /sdks/ruby/tmp/
 /ruby-evidence/
+
+/sdks/node/node_modules/
+/sdks/node/*.tgz

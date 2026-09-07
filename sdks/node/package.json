@@ -1,9 +1,59 @@
 {
-  "name": "kiwidefender-inline-preview",
-  "version": "0.0.0-private",
+  "name": "@kiwidefender/node",
+  "version": "0.1.0-preview.1",
+  "description": "Local request and tool authorization middleware for KiwiDefender. Explicit integration required.",
   "private": true,
+  "license": "UNLICENSED",
   "type": "module",
-  "exports": "./index.mjs",
-  "engines": {"node": ">=22"},
-  "scripts": {"test": "node --test test.mjs"}
+  "main": "./index.cjs",
+  "types": "./index.d.cts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./index.d.mts",
+        "default": "./index.mjs"
+      },
+      "require": {
+        "types": "./index.d.cts",
+        "default": "./index.cjs"
+      }
+    }
+  },
+  "files": [
+    "index.cjs",
+    "index.mjs",
+    "index.d.cts",
+    "index.d.mts",
+    "policy-json.cjs",
+    "LICENSE"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": "^22.0.0 || ^24.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bradlnz/kiwidefender.git",
+    "directory": "sdks/node"
+  },
+  "homepage": "https://github.com/bradlnz/kiwidefender/tree/main/sdks/node#readme",
+  "bugs": {
+    "url": "https://github.com/bradlnz/kiwidefender/issues"
+  },
+  "keywords": [
+    "kiwidefender",
+    "security",
+    "middleware",
+    "authorization",
+    "agents",
+    "typescript"
+  ],
+  "publishConfig": {
+    "access": "restricted",
+    "tag": "preview"
+  },
+  "scripts": {
+    "test": "node --test test.mjs audit.test.mjs package.test.mjs",
+    "test:package": "node ../../scripts/npm_package_smoke.mjs"
+  }
 }
