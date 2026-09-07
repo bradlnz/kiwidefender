@@ -262,7 +262,14 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request, key [32]byte, ses
 		jsonResponse(w, 200, map[string]bool{"signed_out": true})
 	case "GET /api/overview":
 		f, scans, audit := s.store.Findings()
-		jsonResponse(w, 200, map[string]any{"storage_healthy": s.store.Healthy(), "findings": f, "scans": scans, "audit": audit, "providers": s.providers(), "telemetry": s.events.Snapshot(), "appliances": s.store.Appliances()})
+		telemetry := s.events.Snapshot()
+		if !telemetry.SourceAvailable || telemetry.LastEventAt.Before(time.Now().Add(-2*time.Minute)) || (len(telemetry.Processes) == 0 && len(telemetry.Containers) == 0 && len(telemetry.Calls) == 0) {
+			runtimeTelemetry := s.store.RuntimeTelemetry()
+			if runtimeTelemetry.SourceAvailable {
+				telemetry = runtimeTelemetry
+			}
+		}
+		jsonResponse(w, 200, map[string]any{"storage_healthy": s.store.Healthy(), "findings": f, "scans": scans, "audit": audit, "providers": s.providers(), "telemetry": telemetry, "appliances": s.store.Appliances()})
 	case "GET /api/search":
 		result, err := s.store.Search(r.URL.Query())
 		if err != nil {
