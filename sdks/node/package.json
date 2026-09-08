@@ -3,7 +3,7 @@
   "version": "0.1.0-preview.1",
   "description": "Local request and tool authorization middleware for KiwiDefender. Explicit integration required.",
   "private": true,
-  "license": "UNLICENSED",
+  "license": "Apache-2.0",
   "type": "module",
   "main": "./index.cjs",
   "types": "./index.d.cts",

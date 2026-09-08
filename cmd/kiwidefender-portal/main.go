@@ -39,6 +39,10 @@ func run() error {
 	stateDir := flag.String("state-dir", "./portal-data", "private portal state directory; separate from collector data")
 	eventsDir := flag.String("events-dir", "./data", "collector JSONL directory (read-only access)")
 	tokenFile := flag.String("admin-token-file", "", "private portal administrator token file; not the ingestion token")
+	authMode := flag.String("auth-mode", "users", "portal login mode: local (no login after setup), users (RBAC), or token (legacy)")
+	couchURL := flag.String("couchdb-url", "", "CouchDB database URL; empty retains legacy file storage")
+	couchCredentials := flag.String("couchdb-credentials-file", "", "private CouchDB username/password JSON file")
+	couchMigrate := flag.Bool("couchdb-migrate", false, "import existing local portal state into an empty CouchDB database")
 	keyFile := flag.String("master-key-file", "", "private file with a separate random 64-hex-character encryption key")
 	tlsCert := flag.String("tls-cert", "", "optional TLS certificate for the local listener")
 	tlsKey := flag.String("tls-key", "", "optional TLS private key")
@@ -47,6 +51,8 @@ func run() error {
 	ingestCert := flag.String("ingest-tls-cert", "", "TLS certificate for appliance ingestion")
 	ingestKey := flag.String("ingest-tls-key", "", "TLS private key for appliance ingestion")
 	showVersion := flag.Bool("version", false, "print build identity")
+	repositoriesRoot := flag.String("repositories-root", "", "read-only root directory for portal repository browsing and scans")
+	mcpConfig := flag.String("mcp-config", "", "private OAuth MCP resource configuration JSON; disabled when empty")
 	localAI := flag.Bool("local-ai", true, "detect the current user's Codex, Claude and Gemini CLI logins for AI explanations")
 	flag.Parse()
 	if *showVersion {
@@ -60,8 +66,11 @@ func run() error {
 	if (*tlsCert == "") != (*tlsKey == "") {
 		return errors.New("both TLS certificate and key are required")
 	}
-	if *tokenFile == "" || *keyFile == "" {
-		return errors.New("admin-token-file and master-key-file are required; see docs/portal.md")
+	if *authMode != "local" && *authMode != "users" && *authMode != "token" {
+		return errors.New("auth-mode must be local, users or token")
+	}
+	if *keyFile == "" || (*authMode == "token" && *tokenFile == "") {
+		return errors.New("master-key-file is required; legacy token mode also requires admin-token-file")
 	}
 	if (*ingestCert == "") != (*ingestKey == "") {
 		return errors.New("both appliance ingestion TLS certificate and key are required")
@@ -80,7 +89,10 @@ func run() error {
 	if within(stateAbs, eventsAbs) || within(eventsAbs, stateAbs) {
 		return errors.New("portal state and collector events must be separate, not nested")
 	}
-	secretFiles := []string{*tokenFile, *keyFile}
+	secretFiles := []string{*keyFile}
+	if *authMode == "token" {
+		secretFiles = append(secretFiles, *tokenFile)
+	}
 	if *ingestTokens != "" {
 		secretFiles = append(secretFiles, *ingestTokens)
 	}
@@ -96,9 +108,12 @@ func run() error {
 			return fmt.Errorf("secrets directory: %w", err)
 		}
 	}
-	admin, err := localio.Token(*tokenFile)
-	if err != nil {
-		return err
+	admin := ""
+	if *authMode == "token" {
+		admin, err = localio.Token(*tokenFile)
+		if err != nil {
+			return err
+		}
 	}
 	master, err := localio.Token(*keyFile)
 	if err != nil {
@@ -111,7 +126,15 @@ func run() error {
 	if err != nil || len(key) != 32 {
 		return errors.New("master key must contain exactly 64 hexadecimal characters")
 	}
-	store, err := portal.OpenStore(stateAbs, key)
+	var store *portal.Store
+	if *couchURL != "" {
+		store, err = portal.OpenCouchStore(stateAbs, key, *couchURL, *couchCredentials, *couchMigrate)
+	} else {
+		if *couchMigrate || *couchCredentials != "" {
+			return errors.New("CouchDB options require couchdb-url")
+		}
+		store, err = portal.OpenStore(stateAbs, key)
+	}
 	if err != nil {
 		return err
 	}
@@ -126,11 +149,16 @@ func run() error {
 		scheme = "https"
 	}
 	events := portal.NewEvents(eventsAbs)
-	app, err := portal.NewServer(store, events, admin, scheme+"://"+listener.Addr().String())
+	app, err := portal.NewServerWithAuth(store, events, admin, scheme+"://"+listener.Addr().String(), *authMode)
 	if err != nil {
 		return err
 	}
 	defer app.Close()
+	if *repositoriesRoot != "" {
+		if err := app.ConfigureRepositories(*repositoriesRoot); err != nil {
+			return err
+		}
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if *localAI {
@@ -139,7 +167,17 @@ func run() error {
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() { defer wg.Done(); events.Run(ctx) }()
-	server := &http.Server{Handler: app.Handler(), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 95 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8192}
+	handler := app.Handler()
+	if *mcpConfig != "" {
+		mcp, err := portal.NewMCP(store, *mcpConfig)
+		if err != nil {
+			return fmt.Errorf("MCP OAuth: %w", err)
+		}
+		defer mcp.Close()
+		app.MCPResource = mcp.Resource()
+		handler = mcp.Wrap(handler)
+	}
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 95 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8192}
 	failures := make(chan error, 2)
 	go func() {
 		l := transport.Limit(listener, make(chan struct{}, 64))
@@ -169,7 +207,7 @@ func run() error {
 			return err
 		}
 		defer indexListener.Close()
-		indexServer = &http.Server{Handler: ingest, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8192}
+		indexServer = &http.Server{Handler: ingest, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 95 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8192}
 		go func() {
 			limited := transport.Limit(indexListener, make(chan struct{}, 64))
 			if *ingestCert != "" {
@@ -207,7 +245,7 @@ func run() error {
 			}
 		}
 	}()
-	slog.Info("portal started", "origin", scheme+"://"+listener.Addr().String(), "mode", "single-admin local-only", "version", version)
+	slog.Info("portal started", "origin", scheme+"://"+listener.Addr().String(), "mode", *authMode, "version", version)
 	var result error
 	select {
 	case <-ctx.Done():

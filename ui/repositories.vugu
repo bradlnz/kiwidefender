@@ -1,0 +1,12 @@
+<section class="card"><div class="card-heading"><div><h2>Explore local repositories</h2><p>Browse the portal's configured directory. Scans read local files without running scripts; OSV receives dependency names and versions.</p></div></div>
+  <div class="card-body" vg-if='!c.App.Data.Obj("integrations").Bool("repositories_enabled")'><h3>Repository browsing is not configured</h3><p>Start the portal with --repositories-root pointing to a readable directory containing your checkouts.</p></div>
+  <div class="card-body" vg-if='c.App.Data.Obj("integrations").Bool("repositories_enabled")' :aria-busy="fmt.Sprint(c.App.RepoBusy)">
+    <main:Skeleton vg-if="c.App.Repo == nil &amp;&amp; c.App.RepoBusy" Label="Finding local repositories…"></main:Skeleton>
+    <p vg-content="`Directory: ` + c.App.RepoPath"></p><div class="pagination"><button vg-if='c.App.RepoPath != "."' @click="c.App.ParentDirectory()">Parent directory</button><button class="primary" :disabled='c.App.RepoBusy || c.App.Repo.Obj("job").Text("status") == "scanning"' @click="c.App.ScanRepository(c.App.RepoPath)">Scan this directory</button></div>
+    <main:Panel vg-if="c.App.Repo != nil" :Data="c.App.RepositoryPanel()"></main:Panel>
+    <p role="status" vg-content="c.App.RepoStatus()"></p>
+  </div>
+</section>
+<script type="application/x-go">
+type Repositories struct { App *Root }
+</script>

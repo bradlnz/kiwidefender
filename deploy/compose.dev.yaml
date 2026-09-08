@@ -1,0 +1,15 @@
+services:
+  couchdb:
+    image: apache/couchdb@sha256:f64db91fa08ecafada590785d3e3ebf8d9d7ecd7e5b8bc95d18fbdc74b2d5ac1
+    user: "5984:5984"
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5984:5984"
+    env_file: ../portal-secrets/couchdb.env
+    environment:
+      ERL_FLAGS: "+S 2:2"
+    volumes:
+      - couchdb-data:/opt/couchdb/data
+      - ./couchdb.ini:/opt/couchdb/etc/local.d/10-kiwidefender.ini:ro
+volumes:
+  couchdb-data:

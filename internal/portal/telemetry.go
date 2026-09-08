@@ -2,9 +2,7 @@ package portal
 
 import (
 	"encoding/json"
-	"net/url"
 	"sort"
-	"strconv"
 	"time"
 
 	"github.com/bradlnz/kiwidefender/internal/docker"
@@ -111,10 +109,59 @@ func (s *Store) RuntimeTelemetry() Telemetry {
 	return out
 }
 
+// Runtime views need only recent events, not a full-text index of every package.
 func (s *Store) searchKind(kind string, limit int) SearchResult {
-	result, err := s.Search(url.Values{"kind": []string{kind}, "limit": []string{strconv.Itoa(limit)}})
-	if err != nil {
-		return SearchResult{}
+	s.mu.RLock()
+	records := s.data.Records
+	s.mu.RUnlock()
+	items := []Document{}
+	for _, d := range records {
+		if d.Kind == kind {
+			items = append(items, d)
+		}
 	}
-	return result
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].ObservedAt.Equal(items[j].ObservedAt) {
+			return items[i].ID < items[j].ID
+		}
+		return items[i].ObservedAt.After(items[j].ObservedAt)
+	})
+	return SearchResult{Total: len(items), Limit: limit, Items: items[:min(limit, len(items))]}
+}
+
+// OverviewTelemetry keeps live local process counters and merges durable calls.
+// A readable local log must not hide calls already forwarded to the database.
+func (s *Store) OverviewTelemetry(local Telemetry) Telemetry {
+	if !local.SourceAvailable || local.LastEventAt.Before(time.Now().Add(-2*time.Minute)) || (len(local.Processes) == 0 && len(local.Containers) == 0 && len(local.Calls) == 0) {
+		if runtime := s.RuntimeTelemetry(); runtime.SourceAvailable {
+			local = runtime
+		}
+	}
+	result := s.searchKind("agent.call", runtimeCallLimit)
+	seen := map[string]bool{}
+	calls := []model.RecordedCall{}
+	add := func(call model.RecordedCall) {
+		key := call.CallKey
+		if key == "" {
+			b, _ := json.Marshal(call.Call)
+			key = hashID(string(b))
+		}
+		if !seen[key] {
+			calls = append(calls, call)
+			seen[key] = true
+		}
+	}
+	for _, call := range local.Calls {
+		add(call)
+	}
+	for _, item := range result.Items {
+		var call model.RecordedCall
+		if json.Unmarshal(item.Data, &call) == nil {
+			add(call)
+		}
+	}
+	sort.Slice(calls, func(i, j int) bool { return calls[i].EndedAt.After(calls[j].EndedAt) })
+	local.Truncated = local.Truncated || result.Total > len(result.Items) || len(calls) > runtimeCallLimit
+	local.Calls = calls[:min(len(calls), runtimeCallLimit)]
+	return local
 }

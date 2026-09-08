@@ -1,0 +1,21 @@
+<section class="card">
+  <div class="card-heading"><div><h2 vg-content="c.Data.Title"></h2><p vg-if='c.Data.Description != ""' vg-content="c.Data.Description"></p></div></div>
+  <div class="card-body">
+    <p vg-for="_, line := range c.Data.Lines" vg-content="line"></p>
+    <pre vg-if='c.Data.Code != ""' class="evidence" vg-content="c.Data.Code"></pre>
+    <div vg-if='c.Data.Empty != ""' class="empty"><h3 vg-content="c.Data.Empty"></h3><p vg-content="c.Data.Hint"></p></div>
+    <div vg-if="len(c.Data.Fields) > 0" class="detail-list"><div vg-for="_, field := range c.Data.Fields" class="detail-row"><span vg-content="field[0]"></span><strong vg-content="field[1]"></strong></div></div>
+    <div vg-if="len(c.Data.Headers) > 0 &amp;&amp; len(c.Data.Rows) > 0" class="table-wrap"><table>
+      <thead><tr><th vg-for="_, title := range c.Data.Headers" vg-content="title"></th></tr></thead>
+      <tbody><tr vg-for="_, row := range c.Data.Rows"><td vg-for="_, cell := range row">
+        <div vg-if="cell.Action == nil" :class="cell.Class"><strong vg-content="cell.Text"></strong><small vg-if='cell.Sub != ""' vg-content="cell.Sub"></small></div>
+        <button vg-if="cell.Action != nil" type="button" :disabled="cell.Disabled" @click="cell.Action()" vg-content="cell.Text"></button>
+      </td></tr></tbody>
+    </table></div>
+    <div vg-if="len(c.Data.Gauges) > 0" class="chart-bars"><button vg-for="_, gauge := range c.Data.Gauges" class="chart-bar" type="button" @click="gauge.Open()"><main:Gauge :Data="gauge"></main:Gauge></button></div>
+    <div vg-if="c.Data.Total > 0" class="pagination"><span vg-content="c.Data.PaginationText()"></span><div><button type="button" :disabled="c.Data.Offset == 0" @click="c.Data.Previous()" vg-content="c.Data.PreviousLabel()"></button><button type="button" :disabled="c.Data.Offset + c.Data.Limit >= c.Data.Total" @click="c.Data.Next()" vg-content="c.Data.NextLabel()"></button></div></div>
+  </div>
+</section>
+<script type="application/x-go">
+type Panel struct { Data *PanelData }
+</script>

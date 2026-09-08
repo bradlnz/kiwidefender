@@ -51,6 +51,7 @@ type Report struct {
 	Packages       int               `json:"packages"`
 	Inventory      []Package         `json:"inventory,omitempty"`
 	Coverage       string            `json:"coverage,omitempty"`
+	Updates        *Updates          `json:"updates,omitempty"`
 	Warnings       []string          `json:"warnings,omitempty"`
 	Findings       []Finding         `json:"findings"`
 }
@@ -202,7 +203,8 @@ func ScanPackages(ctx context.Context, client *http.Client, endpoint, artifact, 
 	}
 	for _, occurrence := range occurrences {
 		item := details[occurrence.id]
-		report.Findings = append(report.Findings, Finding{Advisory: item.ID, Severity: item.severity(), SeveritySource: "OSV", Package: occurrence.pkg.Name, Installed: occurrence.pkg.Version, Fixed: item.fixed(occurrence.pkg), Title: item.Summary, URL: "https://osv.dev/vulnerability/" + url.PathEscape(item.ID), Target: occurrence.pkg.Target})
+		rating, source := item.severity(occurrence.pkg)
+		report.Findings = append(report.Findings, Finding{Advisory: item.ID, Severity: rating, SeveritySource: source, Package: occurrence.pkg.Name, Installed: occurrence.pkg.Version, Fixed: item.fixed(occurrence.pkg), Title: item.Summary, URL: "https://osv.dev/vulnerability/" + url.PathEscape(item.ID), Target: occurrence.pkg.Target})
 	}
 	sort.Slice(report.Findings, func(i, j int) bool {
 		if report.Findings[i].Advisory == report.Findings[j].Advisory {
@@ -217,29 +219,16 @@ type vulnerability struct {
 	ID               string          `json:"id"`
 	Summary          string          `json:"summary"`
 	DatabaseSpecific json.RawMessage `json:"database_specific"`
+	Severity         []osvSeverity   `json:"severity"`
 	Affected         []struct {
-		Package struct{ Name, Ecosystem string } `json:"package"`
-		Ranges  []struct {
+		Package  struct{ Name, Ecosystem string } `json:"package"`
+		Severity []osvSeverity                    `json:"severity"`
+		Ranges   []struct {
 			Events []struct {
 				Fixed string `json:"fixed"`
 			} `json:"events"`
 		} `json:"ranges"`
 	} `json:"affected"`
-}
-
-func (v vulnerability) severity() string {
-	var data struct {
-		Severity string `json:"severity"`
-	}
-	_ = json.Unmarshal(v.DatabaseSpecific, &data)
-	switch strings.ToUpper(data.Severity) {
-	case "CRITICAL", "HIGH", "MEDIUM", "LOW":
-		return strings.ToUpper(data.Severity)
-	case "MODERATE":
-		return "MEDIUM"
-	default:
-		return "UNKNOWN"
-	}
 }
 
 func (v vulnerability) fixed(pkg Package) string {

@@ -1,0 +1,30 @@
+<dialog id="detail" :open="c.Open()" :aria-label="c.Label()" @cancel="c.App.Modal = nil" @close="c.App.Modal = nil">
+  <div class="dialog-heading"><p id="detail-label" class="eyebrow" vg-content="c.Label()"></p><button id="close-detail" class="quiet" :aria-label="c.CloseLabel()" @click="c.App.Modal = nil">Close ×</button></div>
+  <div id="detail-content" vg-if="c.App.Modal != nil">
+    <h1 vg-content="c.App.Modal.Title"></h1><p vg-content="c.App.Modal.Description"></p>
+    <div class="runtime-gauges"><main:Gauge vg-for="_, gauge := range c.App.Modal.Gauges" :Data="gauge"></main:Gauge></div>
+    <main:Skeleton vg-if="c.App.Modal.Loading" Label="Loading package identity…"></main:Skeleton>
+    <div class="detail-list"><div vg-for="_, field := range c.App.Modal.Fields" class="detail-row"><span vg-content="field[0]"></span><strong vg-content="field[1]"></strong></div></div>
+    <a vg-if='c.App.Modal.URL != ""' :href="c.App.Modal.URL" target="_blank" rel="noopener noreferrer">Open source advisory ↗</a>
+    <div vg-if="c.App.Modal.Finding != nil &amp;&amp; !c.App.Operate()" class="notice">Your account has read-only access to this finding.</div>
+    <div vg-if="c.App.Modal.Finding != nil &amp;&amp; c.App.Operate()">
+      <div class="inline-actions"><label>Review status</label><select aria-label="Finding triage status" .value="c.App.Modal.Status" @change='c.App.Modal.Status = event.PropString("target", "value")'><option vg-for="_, status := range statuses" :value="status" vg-content="status"></option></select><button class="primary" :disabled="c.App.Modal.Busy" @click="c.App.SaveTriage()">Save status</button></div>
+      <p class="small">Operator status does not prove a fix. Re-scan and review the affected workload to verify remediation.</p>
+      <h2>Optional AI explanation</h2><p class="small">The following metadata is the complete finding payload sent to your selected provider.</p><pre class="evidence" vg-content="c.App.Modal.Evidence"></pre>
+      <p vg-if="len(c.App.Providers()) == 0" class="notice">No AI provider is enabled for explanations.</p>
+      <div vg-if="len(c.App.Providers()) > 0"><select aria-label="AI provider" .value="c.App.Modal.Provider" @change='c.App.Modal.Provider = event.PropString("target", "value")'><option vg-for="_, provider := range c.App.Providers()" :value='provider.Text("id")' vg-content='provider.Text("id") + " · " + provider.Text("model")'></option></select>
+        <label class="check"><input type="checkbox" .checked="c.App.Modal.Consent" @change='c.App.Modal.Consent = event.PropBool("target", "checked")'/>I approve sending the metadata above to this provider. Charges and provider data policies may apply.</label><button class="primary" :disabled="c.App.Modal.Busy" @click="c.App.Explain()">Request explanation</button><p class="small">AI suggestion, not verified evidence</p><div class="explanation" vg-content="c.App.Modal.Explanation"></div>
+      </div>
+    </div>
+    <main:Panel vg-for="_, panel := range c.App.Modal.Panels" :Data="panel"></main:Panel>
+    <details vg-if='c.App.Modal.Raw != ""'><summary vg-content="c.App.Modal.RawLabel"></summary><pre class="evidence" vg-content="c.App.Modal.Raw"></pre></details>
+  </div>
+</dialog>
+<script type="application/x-go">
+type Detail struct { App *Root }
+// Preserve the browser-owned open attribute until close() clears modal inertness.
+func(c *Detail) Open() bool { dialog := js.Global().Get("document").Call("getElementById", "detail"); return !dialog.IsNull() && dialog.Get("open").Bool() }
+func(c *Detail) Label() string { if c.App.Modal == nil { return "Details" }; return c.App.Modal.Label }
+func(c *Detail) CloseLabel() string { if c.App.Modal != nil && (c.App.Modal.Label == "Finding details" || c.App.Modal.Label == "Fleet record details") { return "Close finding detail" }; return "Close details" }
+func(c *Detail) Rendered() { dialog := js.Global().Get("document").Call("getElementById", "detail"); if c.App.Modal != nil && !dialog.Get("open").Bool() { dialog.Call("showModal") } else if c.App.Modal == nil && dialog.Get("open").Bool() { dialog.Call("close") } }
+</script>

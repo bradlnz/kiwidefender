@@ -1,4 +1,4 @@
-// Package portal implements an optional local, single-administrator console.
+// Package portal implements an optional local console with account roles.
 // It has no Docker socket client; optional AI runs only fixed local CLI commands.
 package portal
 
@@ -63,18 +63,27 @@ type state struct {
 }
 type Store struct {
 	mu          sync.RWMutex
+	writeMu     sync.Mutex // Serializes durable mutations; readers retain the last committed state.
+	indexMu     sync.Mutex
+	revision    uint64
 	dir         string
 	lock        *os.File
 	cipher      cipher.AEAD
 	credentials map[string]credential
+	users       map[string]account
 	data        state
 	failed      bool
 	index       *SearchIndex
+	db          *couchDB
 }
 
 // OpenStore requires a separately provisioned 256-bit encryption key. Keep it
 // outside the state directory and out of state backups. Losing it loses the keys.
 func OpenStore(dir string, key []byte) (*Store, error) {
+	return openStore(dir, key, nil)
+}
+
+func openStore(dir string, key []byte, db *couchDB) (*Store, error) {
 	if len(key) != 32 {
 		return nil, errors.New("portal master key must be 32 random bytes")
 	}
@@ -102,14 +111,14 @@ func OpenStore(dir string, key []byte) (*Store, error) {
 		lock.Close()
 		return nil, err
 	}
-	s := &Store{dir: dir, lock: lock, cipher: aead, credentials: map[string]credential{}, data: state{Version: 1, Scans: []Scan{}, Triage: map[string]string{}, Audit: []Audit{}}}
+	s := &Store{dir: dir, lock: lock, cipher: aead, db: db, credentials: map[string]credential{}, data: state{Version: 1, Scans: []Scan{}, Triage: map[string]string{}, Audit: []Audit{}}}
 	success := false
 	defer func() {
 		if !success {
 			s.Close()
 		}
 	}()
-	b, err := readPrivate(filepath.Join(dir, "state.json"), maxStateBytes)
+	b, err := s.read("state.json", maxStateBytes)
 	if err == nil {
 		if json.Unmarshal(b, &s.data) != nil || s.data.Version != 1 || len(s.data.Scans) > maxScans || len(s.data.Audit) > 500 {
 			return nil, errors.New("invalid portal state")
@@ -128,7 +137,7 @@ func OpenStore(dir string, key []byte) (*Store, error) {
 	} else if !os.IsNotExist(err) {
 		return nil, err
 	}
-	b, err = readPrivate(filepath.Join(dir, "providers.enc"), 64<<10)
+	b, err = s.read("providers.enc", 64<<10)
 	if err == nil {
 		n := aead.NonceSize()
 		if len(b) < n {
@@ -152,6 +161,18 @@ func OpenStore(dir string, key []byte) (*Store, error) {
 	if s.data.Appliances == nil {
 		s.data.Appliances = map[string]Appliance{}
 	}
+	s.users = map[string]account{}
+	b, err = s.read("users.json", 256<<10)
+	if err == nil {
+		if json.Unmarshal(b, &s.users) != nil || s.users == nil {
+			return nil, errors.New("invalid user store")
+		}
+		if err = validateAccounts(s.users); err != nil {
+			return nil, err
+		}
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
 	if len(s.data.Records) > 50000 || len(s.data.Appliances) > 1024 {
 		return nil, errors.New("fleet state exceeds limits")
 	}
@@ -159,6 +180,9 @@ func OpenStore(dir string, key []byte) (*Store, error) {
 	return s, nil
 }
 func (s *Store) Close() error {
+	if s.db != nil {
+		s.db.client.CloseIdleConnections()
+	}
 	if s.lock != nil {
 		err := s.lock.Close()
 		s.lock = nil
@@ -180,7 +204,7 @@ func readPrivate(path string, limit int64) ([]byte, error) {
 	return b, err
 }
 
-// Writes are serialized by Store.mu. Rename and directory fsync make a complete
+// Writes require Store.writeMu and Store.mu. Rename and directory fsync make a complete
 // new snapshot crash-safe on a local filesystem that honours synchronization.
 func (s *Store) write(name string, b []byte) error {
 	if s.failed {
@@ -188,6 +212,15 @@ func (s *Store) write(name string, b []byte) error {
 	}
 	if len(b) > maxStateBytes {
 		return errors.New("portal state is full")
+	}
+	if s.db != nil {
+		s.mu.Unlock()
+		err := s.db.writeBlob(name, b)
+		s.mu.Lock()
+		if err != nil {
+			s.failed = true
+		}
+		return err
 	}
 	path := filepath.Join(s.dir, name)
 	if f, err := localio.OpenPrivate(path, os.O_RDONLY); err == nil {
@@ -261,6 +294,8 @@ func (s *Store) SaveProvider(id, key, model string, enabled, remove bool) error 
 	if !validProvider(id) {
 		return errors.New("unsupported provider")
 	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	next := make(map[string]credential, len(s.credentials))
@@ -304,18 +339,17 @@ func (s *Store) recordLocked(action, object string) error {
 	if len(next.Audit) > 500 {
 		next.Audit = next.Audit[len(next.Audit)-500:]
 	}
-	b, err := json.Marshal(next)
-	if err != nil {
-		return err
-	}
-	if err = s.write("state.json", b); err != nil {
+	if err := s.saveState(next); err != nil {
 		return err
 	}
 	s.data = next
 	s.index = nil
+	s.revision++
 	return nil
 }
 func (s *Store) Record(action, object string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.recordLocked(action, object)

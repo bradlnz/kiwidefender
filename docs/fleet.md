@@ -185,8 +185,9 @@ Logs rotated away before forwarding cannot be recovered, so size collector reten
 for outages and monitor both collector and appliance journals. This is not a lossless
 or replicated audit system.
 
-Central storage is an atomic local JSON snapshot with an in-memory inverted index
-rebuilt after restart or changes. Bounds: 256 latest appliance/artifact scans,
+Central storage supports CouchDB documents with an in-memory inverted index
+rebuilt after restart or changes; the legacy file mode uses an atomic JSON snapshot.
+See [CouchDB setup](auth-and-couchdb.md). Bounds: 256 latest appliance/artifact scans,
 100,000 package entries, 25,000 findings, 50,000 historical/runtime records,
 1,024 appliance identities, and 64 MiB total snapshot. Runtime/history records
 expire after seven days or at the record-count bound. Latest scans and unseen
@@ -196,16 +197,16 @@ A five-minute heartbeat gap marks an appliance stale. A completed scan-cycle man
 removes artifacts no longer seen on that appliance; failed cycles do not remove them.
 Delayed older scans are acknowledged as superseded so they do not block replay.
 
-This bounded single-process store rewrites its snapshot under a global lock and
-rebuilds the search index lazily. It is a small-fleet implementation, not a measured
+This bounded single-process store serializes writes and rebuilds the search index
+lazily. CouchDB writes changed documents; legacy file mode rewrites its snapshot. It is a small-fleet implementation, not a measured
 high-throughput service. Move to transactional indexed storage when measured data
 volume or ingestion/search latency exceeds these bounds. There is no tenant RBAC:
-the single administrator sees the whole configured fleet.
+all permitted readers see the whole configured fleet.
 
 ## Search and verification
 
-**OS patches** shows each Linux host's scan age and coverage, installed package
-versions affected by known advisories, and the reported fixed versions. A reported
+**OS patches** shows each Linux host's scan age and coverage, available repository
+updates, installed package versions affected by known advisories, and fixed versions. A reported
 fixed version is advisory evidence, not proof that a repository offers that update.
 Findings with no published fix remain counted. Manual triage does not clear a
 scanner-reported patch; a later scan must verify the installed software.
@@ -217,11 +218,23 @@ database paths are ignored when matching the same package; ambiguous multi-versi
 packages are skipped. These history records use the existing seven-day retention
 and record-count limit and are searchable in **Fleet index**. First scans establish
 a baseline. Container and language-module scans are separate from OS patch history.
-This tracks known security fixes and observed package changes; it does not query
-every repository for all non-security updates or execute patch installation.
+On Arch hosts, `checkupdates` (from pacman-contrib, with fakeroot installed)
+refreshes a temporary repository database and reports available updates. On
+Debian/Ubuntu hosts, `apt list --upgradable` reads existing APT lists; their freshness
+depends on the host's update schedule. These checks include non-security updates
+and never install packages. Unsupported managers, alternate filesystem roots,
+missing tools and failed checks explicitly report unavailable update coverage.
 
 **Fleet index** searches inventory, scans, findings and forwarded runtime records.
-**Local processes / containers / agent calls** remain the portal host's recent views.
+**Local processes / containers** use recent local observations, with forwarded
+telemetry as a fallback. **Agent calls** merges local observations with stored
+fleet calls, including after portal restart. Within the 50,000-record ceiling,
+1,000 slots each are reserved for recent calls and OS version changes so frequent
+process samples do not immediately evict them. Seven-day expiry still applies.
+Appliances forward up to 4,096 records per file per pass within a bounded byte
+budget; CouchDB writes use up to 1,024 documents per request. The spool advances
+its cursor only after persisting a batch and removes it only after acknowledgment.
+See [agent telemetry setup](agent-telemetry.md) to connect Codex.
 The session-authenticated `GET /api/search` API accepts `q`, `kind`, `appliance`,
 repeated `tag=key=value`, `severity`, `status`, RFC3339 `from`/`to`, `offset`, and
 `limit` (1–100). Text terms are case-insensitive whole tokens, ANDed; tags and field

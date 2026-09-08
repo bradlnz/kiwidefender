@@ -1,35 +1,52 @@
 # Production release contract
 
-Version 0.3.0-rc.1 is a production-hardening candidate for a **Linux, local-only,
-metadata monitoring agent**. It is not an endpoint prevention system, a lossless
-process audit, a remote telemetry platform, or a certified deployment.
+KiwiDefender is a security engine for self-hosted Linux infrastructure, with
+multiple authenticated appliances, a local browser portal and CouchDB persistence.
+The source is Apache-2.0 licensed; repository visibility and package publication
+remain private until the owner explicitly authorizes release after validation.
 
-The optional local web console is covered by [the portal contract](portal.md).
-It is a single-admin preview, not an internet-facing or multi-tenant service.
+The portal supports account roles, not internet exposure or tenant isolation.
+See [setup for Linux, Mac and Windows operators](setup.md).
 
 ## Release gates
 
 CI runs race tests, vet, live Linux smoke tests, SIGKILL recovery/token-rotation
-checks, bounded parser fuzzing, a real Docker Engine integration workload, portal API/browser checks, and a
+checks, bounded parser fuzzing, a real Docker Engine integration workload, isolated portal/CouchDB/two-node validation, portal API/browser checks, and a
 pinned govulncheck source scan. Only after these jobs pass does it build AMD64 and
 ARM64 archives, rebuild them to compare checksums, and smoke-test the non-root
 scratch image. Artifacts stay within this private repository's Actions storage;
 nothing is automatically published to a registry, deployed, or made public.
 
 Release builds require exactly the toolchain in `.go-version` (Go 1.26.8) and a
-clean, committed tree. CI also tests Go 1.27.1. The Go 1.23 source-language baseline
+clean, committed tree. CI also tests Go 1.27.1. The Go 1.25 source-language baseline
 is not permission to ship an unsupported compiler's runtime. `make build` is for
 development; `make release` enforces the production compiler pin. Update that pin
 and the CI test matrix together after reviewing new security patches.
 
 Archives contain static collector, portal and scanner binaries, version/commit/build metadata, SHA-256 checksums,
-a scoped CycloneDX dependency inventory, deployment documentation and the Go
+a scoped CycloneDX dependency inventory, deployment documentation, the Apache-2.0 project license and the Go
 license. Archive order, ownership, timestamps and gzip metadata are deterministic.
 The embedded timestamp is the source commit's timestamp, not the wall-clock build
 time. BUILDINFO and checksums are **unsigned**, not independently verified
 provenance. Obtain artifacts from the intended successful private Actions run,
 verify its commit and checksums, and apply your organisation's signing/attestation
 policy before broad distribution. No signing credentials were provisioned.
+
+## Public launch remains on hold
+
+Before any visibility change or public package/release upload, retain evidence for:
+
+- Passing CI and isolated Docker fleet checks from the exact candidate revision.
+- Installation, restart, upgrade and rollback on representative Linux hosts and actual Proxmox guests.
+- Native ARM64 execution and the Mac Linux-VM / Windows WSL2 setup walkthroughs.
+- Real package repositories, container coverage and instrumented agent calls on multiple nodes.
+- Sustained load, retention, CouchDB backup/restore and outage recovery within documented limits.
+- Provider-account tests for any AI integrations advertised as verified.
+- Secret/history and third-party attribution review, reviewed screenshots, signing/release provenance and explicit owner approval.
+
+The Docker lab uses offline package fixtures and does not discharge the real
+repository, hypervisor, platform or sustained-load gates. One portal writer per
+database is supported. Do not claim high availability from a multi-appliance test.
 
 ## Persistence and failure semantics
 
@@ -70,7 +87,8 @@ Defaults: 2-second process scans, 10-second Docker statistics, four Docker worke
 configuration defaults, **not measured throughput or latency guarantees**. Process
 index memory scales with visible process count. Process polling misses processes
 that live entirely between scans. Docker replay is best effort. Application calls
-must be instrumented; there is no traffic interception or OTLP listener.
+must be instrumented; there is no traffic interception. The selected Codex OTLP HTTP/JSON log adapter
+is not a general OTLP collector.
 
 Before fleet rollout, run the candidate on a representative canary host, confirm
 required procfs/cgroup visibility, then measure CPU, RSS, scan time, disk rate,

@@ -1,0 +1,19 @@
+{
+  "name": "kiwidefender",
+  "version": "0.1.0",
+  "description": "Investigate self-hosted workloads and local code scan evidence through KiwiDefender OAuth MCP.",
+  "author": {
+    "name": "KiwiDefender contributors"
+  },
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "KiwiDefender",
+    "shortDescription": "Investigate self-hosted security evidence.",
+    "longDescription": "Read-only fleet investigation and repository audit skills for a privately operated KiwiDefender engine.",
+    "developerName": "KiwiDefender contributors",
+    "category": "Productivity",
+    "capabilities": [],
+    "defaultPrompt": "Investigate my KiwiDefender findings and explain coverage gaps."
+  },
+  "license": "Apache-2.0"
+}

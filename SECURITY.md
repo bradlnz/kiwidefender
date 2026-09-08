@@ -39,7 +39,7 @@ Only explicitly confirmed provider requests send the selected advisory's
 limited package/version metadata off-host. Saving keys makes no provider request;
 keys are encrypted at rest under an independently provisioned master key and are not
 returned to the browser. Read [the portal security and deployment contract](docs/portal.md)
-for origin/CSRF/session controls, single-user limitations, encryption-key custody,
+for origin/CSRF/session controls, account roles and their limitations, encryption-key custody,
 provider data policies, scan evidence limitations and target-host validation gates.
 Do not expose this local console as a public service.
 

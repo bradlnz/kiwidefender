@@ -1,0 +1,44 @@
+<div id="vugu_mount_point">
+  <div id="boot" class="boot-screen" :hidden="!c.Boot"><main:Skeleton Label="Connecting to your workspace…"></main:Skeleton><p role="alert" vg-content="c.Error"></p><button vg-if='c.Error != ""' @click="c.Bootstrap()">Try again</button></div>
+  <section id="login" class="login-screen" :hidden="c.Boot || c.Signed">
+    <form id="login-form" class="login-card" @submit="event.PreventDefault(); c.Login()">
+      <img src="/logo.webp" width="108" height="108" alt="KiwiDefender kiwi shield"/>
+      <p class="eyebrow">YOUR SECURITY CONSOLE</p><h1 id="login-title" vg-content="c.LoginTitle()"></h1><p>See what runs across your appliances. Understand the risks.</p>
+      <div id="username-field" :hidden="!c.AccountLogin()"><label for="username">Username</label><input id="username" autocomplete="username" maxlength="64" spellcheck="false" :required="c.AccountLogin()" .value="c.Username" @input='c.Username = event.PropString("target", "value")'/></div>
+      <label id="password-label" for="admin-token" vg-content="c.PasswordLabel()"></label><input id="admin-token" type="password" autocomplete="current-password" required maxlength="256" spellcheck="false" .value="c.Password" @input='c.Password = event.PropString("target", "value")'/>
+      <div id="confirm-password-field" :hidden="!c.Setup"><label for="confirm-password">Confirm password</label><input id="confirm-password" type="password" autocomplete="new-password" maxlength="128" :required="c.Setup" .value="c.Confirm" @input='c.Confirm = event.PropString("target", "value")'/></div>
+      <button type="submit" class="primary" :disabled="c.AuthBusy" vg-content="c.LoginButton()"></button><p id="login-hint" class="small" vg-content="c.LoginHint()"></p><p id="login-error" class="error" role="alert" vg-content="c.Error"></p>
+    </form>
+  </section>
+  <div id="app" :hidden="!c.Signed">
+    <aside class="sidebar"><a class="brand" href="#overview"><img src="/logo.webp" width="48" height="48" alt=""/><span>KiwiDefender<small>SECURITY CONSOLE</small></span></a><div class="workspace"><span class="dot"></span><span>Fleet workspace<small>Tagged appliance data</small></span></div><p class="nav-label">WORKSPACE</p>
+      <nav aria-label="Main navigation"><button vg-for="_, nav := range navigation" :data-view="nav.ID" :hidden="nav.Admin &amp;&amp; !c.Admin()" :class="c.NavClass(nav.ID)" :aria-current="c.NavCurrent(nav.ID)" @click="c.Navigate(nav.ID)" vg-content="nav.Label"></button></nav>
+      <div class="sidebar-foot"><p>Appliance visibility.</p><small>Search inventory and runtime evidence.<br/>AI assistance is optional.</small></div>
+    </aside>
+    <div class="main-shell"><header class="topbar"><div><span class="crumb">Workspace</span><span class="slash">/</span><strong id="breadcrumb" vg-content="c.ViewName()"></strong></div><div class="top-actions"><span id="identity" class="small" vg-content="c.Identity()"></span><span id="connection" class="connection" vg-content="c.Connection()"></span><button id="refresh" class="quiet" :disabled="c.Loading" @click="c.Load()">Refresh</button><button id="logout" class="quiet" :hidden='c.Mode == "local"' @click="c.Logout()">Sign out</button></div></header>
+      <main id="content" tabindex="-1" :aria-busy="fmt.Sprint(c.Loading)">
+        <main:Skeleton vg-if="c.Signed &amp;&amp; c.Data == nil &amp;&amp; c.Loading" Label="Loading workspace…"></main:Skeleton>
+        <div vg-if="c.Data != nil" class="page-heading"><div><p class="eyebrow" vg-content="`LOCAL WORKSPACE / ` + c.ViewName()"></p><h1 vg-content="c.Title"></h1><p vg-content="c.Description"></p></div></div>
+        <div vg-if='c.ScreenError != ""' class="notice warn" role="alert" vg-content="c.ScreenError"></div>
+        <div vg-if="c.Data == nil &amp;&amp; !c.Loading &amp;&amp; c.Signed"><button @click="c.Load()">Try again</button></div>
+        <div vg-if="len(c.Stats) > 0" class="stats"><div vg-for="i, stat := range c.Stats" :class="statClass(i)"><div class="stat-title" vg-content="stat[0]"></div><div class="stat-number" vg-content="stat[1]"></div><div class="stat-note" vg-content="stat[2]"></div></div></div>
+        <div vg-for="_, note := range c.Notices" class="notice" vg-content="note"></div>
+        <form vg-if='c.Data != nil &amp;&amp; (c.View == "findings" || c.View == "index")' class="filters" @submit="event.PreventDefault(); c.Page = 0; c.Search()">
+          <input type="search" :aria-label="c.SearchLabel()" placeholder="Search complete words or key=value" .value="c.Query" @input="c.SearchInput(event)"/>
+          <select vg-if='c.View == "findings"' aria-label="Severity" .value="c.Severity" @change='c.Severity = event.PropString("target", "value"); c.Page = 0; c.Search()'><option vg-for="_, value := range severities" :value="value" vg-content="value"></option></select>
+          <select vg-if='c.View == "findings"' aria-label="Status" .value="c.Status" @change='c.Status = event.PropString("target", "value"); c.Page = 0; c.Search()'><option value="ALL">All statuses</option><option vg-for="_, value := range statuses" :value="value" vg-content="value"></option></select>
+          <select vg-if='c.View == "index"' aria-label="Record type" .value="c.RecordKind" @change='c.RecordKind = event.PropString("target", "value")'><option vg-for="_, value := range recordKinds" :value="value" vg-content="kindLabel(value)"></option></select>
+          <select vg-if='c.View == "index"' aria-label="Appliance" .value="c.Appliance" @change='c.Appliance = event.PropString("target", "value")'><option value="">All appliances</option><option vg-for='_, node := range c.Data.List("appliances")' :value='node.Text("id")' vg-content='node.Text("id")'></option></select>
+          <input vg-if='c.View == "index"' aria-label="Exact tag" placeholder="Exact tag, e.g. environment=production" .value="c.Tag" @input='c.Tag = event.PropString("target", "value")'/><button type="submit" class="primary">Search</button>
+        </form>
+        <main:Users vg-if='c.View == "users" &amp;&amp; c.Admin() &amp;&amp; c.Data != nil' :App="c"></main:Users>
+        <main:Repositories vg-if='c.View == "code" &amp;&amp; c.Operate() &amp;&amp; c.Data != nil' :App="c"></main:Repositories>
+        <main:Skeleton vg-if="c.SearchBusy &amp;&amp; c.Result == nil" :Label="c.SearchLoadingLabel()"></main:Skeleton>
+        <div :class="c.PanelClass()"><main:Panel vg-for="_, panel := range c.Panels" :Data="panel"></main:Panel></div>
+        <main:Packages vg-if="len(c.PackageScans) > 0" :App="c"></main:Packages>
+      </main><footer>KiwiDefender · Local console preview<span>Scanner evidence ≠ confirmed exploitability</span></footer>
+    </div>
+  </div>
+  <div id="toast" role="status" :hidden='c.Toast == ""' vg-content="c.Toast"></div>
+  <main:Detail :App="c"></main:Detail>
+</div>

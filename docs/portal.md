@@ -1,7 +1,9 @@
 # KiwiDefender security portal
 
-The optional `kiwidefender-portal` executable is a **local, single-administrator web
-console**. It runs independently of the collector and does not receive the Docker
+For token-free local development, CouchDB, and user roles, follow
+[local setup and RBAC](auth-and-couchdb.md). The token setup below is the legacy mode.
+
+The optional `kiwidefender-portal` executable is a **local web console with optional account roles**. It runs independently of the collector and does not receive the Docker
 socket or execute scanners or remediation. Local AI can invoke the fixed Codex,
 Claude or Gemini CLI with tools disabled for an explicitly requested explanation.
 
@@ -12,10 +14,11 @@ Claude or Gemini CLI with tools disabled for an explicitly requested explanation
 | Overview               | Unresolved scanner finding counts, recent process/container counts, telemetry freshness and portal storage health                             |
 | Findings               | Search native appliance scans by appliance, tag, artifact, package, advisory, severity and status; inspect evidence and persist manual triage |
 | Fleet index            | Server-side paginated inventory/runtime search, exact tags, record inspection and appliance freshness                                         |
-| OS patches             | Host package versions, advisory-reported security fixes and observed OS package version changes between scans                                  |
+| Kubernetes | Namespaced image CVEs and configuration/RBAC evidence from cluster appliances; see [cluster setup](kubernetes.md). |
+| Code scans | Linked local repository dependency CVEs and static audit evidence; see [code scanning](code-scanning.md). |
+| OS patches             | Available repository updates, advisory-reported security fixes and observed OS package version changes between scans                            |
 | Processes / Containers | Bounded recent observations from the collector's JSONL, not direct process or Docker control                                                  |
 | Agent calls            | Most recent instrumented calls, duration, status, and self-reported process correlation                                                       |
-| AI settings            | OpenAI and Anthropic API keys, model selection, enable/disable, model-access test, key replacement and local deletion                         |
 | Activity log           | Latest 500 administrative operations and outbound AI request intents; no keys or model outputs                                                |
 
 No fake findings, invented risk scores, or demo runtime counts are shown. An empty
@@ -39,6 +42,7 @@ chmod 700 portal-secrets
   --events-dir=./data \
   --state-dir=./portal-data \
   --admin-token-file=./portal-secrets/admin.token \
+  --auth-mode=token \
   --master-key-file=./portal-secrets/master.key
 ```
 
@@ -139,13 +143,9 @@ The supported interfaces are documented by [Codex](https://developers.openai.com
 [Claude Code](https://code.claude.com/docs/en/cli-reference) and
 [Gemini CLI](https://geminicli.com/docs/get-started/authentication/).
 
-For explicit API billing instead, in **AI settings** enter an OpenAI or Anthropic
-API key and a model ID accessible to that key.
-Keys are write-only through the API: later reads return only configured/enabled flags,
-model and update time. Leave the replacement-key field blank to retain the saved key.
-Saving settings makes **no provider call**. Enable a provider before testing it or
-requesting an explanation. Test model access performs a server-side metadata request;
-it does not guarantee a particular model supports all inference settings or has quota.
+The AI settings page has been removed. Existing encrypted provider credentials
+and the authenticated provider API remain compatible; the portal no longer offers
+a provider configuration form. External clients use the optional [OAuth MCP endpoint](mcp.md).
 
 A finding explanation requires a second, explicit confirmation after previewing the
 exact evidence fields: advisory ID, package name, installed version, reported fixed
@@ -188,7 +188,7 @@ logout. Requests require strict Host/origin checks; state changes require sessio
 CSRF tokens and JSON. Login attempts are limited to 10/minute globally, mutations to
 120/minute, HTTP connections to 64 and active API handlers to 16. There are no CORS
 permissions, third-party browser scripts, browser-stored keys or anonymous data APIs.
-No multi-user accounts, SSO, RBAC or hostile-tenant isolation is implemented.
+Account mode supports Admin, Operator and Viewer roles; SSO, MFA and hostile-tenant isolation are not implemented.
 Ingestion identities separate appliances, but the administrator sees the whole fleet.
 
 ## Telemetry and deployment limits

@@ -2,6 +2,9 @@ package model
 
 import "time"
 
+// MaxEventBatch bounds appliance forwarding and central event ingestion.
+const MaxEventBatch = 4096
+
 // Event is the on-disk envelope. Data contains only explicitly selected metadata.
 type Event struct {
 	SchemaVersion int       `json:"schema_version"`

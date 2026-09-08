@@ -22,3 +22,9 @@ __pycache__/
 
 /sdks/node/node_modules/
 /sdks/node/*.tgz
+
+# Generated portal assets; make portal-ui regenerates them.
+internal/portal/web/portal.wasm*
+internal/portal/web/wasm_exec.js
+internal/portal/web/vugu-renderer.js
+ui/*_gen.go

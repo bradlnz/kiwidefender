@@ -1,0 +1,7 @@
+**
+!bin/
+!bin/kiwidefender-scan
+!deploy/
+!deploy/kubernetes-entrypoint.sh
+!LICENSE
+!THIRD_PARTY_NOTICES.md

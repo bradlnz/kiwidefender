@@ -1,5 +1,7 @@
 # @kiwidefender/node
 
+Licensed under [Apache-2.0](LICENSE). Registry publication remains disabled during private validation.
+
 **Local request and tool authorization for Node.js.** A versioned npm package with
 ES module and CommonJS entry points, TypeScript declarations, and no runtime dependencies.
 

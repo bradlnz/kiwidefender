@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/bradlnz/kiwidefender/internal/localio"
+	"github.com/bradlnz/kiwidefender/internal/model"
 )
 
 // Forward commits a batch to the durable spool before advancing its cursor.
@@ -61,7 +62,7 @@ func (d *Delivery) Forward(dir string, tags map[string]string) error {
 		reader := bufio.NewReaderSize(f, 64<<10)
 		batch := []json.RawMessage{}
 		next := offset
-		for len(batch) < 128 {
+		for len(batch) < model.MaxEventBatch && next-offset < 4<<20 {
 			line, err := reader.ReadSlice('\n')
 			if err == io.EOF {
 				break

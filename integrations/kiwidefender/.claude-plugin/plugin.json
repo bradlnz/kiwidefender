@@ -1,0 +1,9 @@
+{
+  "name": "kiwidefender",
+  "version": "0.1.0",
+  "description": "Investigate self-hosted workloads and local code scan evidence through KiwiDefender OAuth MCP.",
+  "author": {
+    "name": "KiwiDefender contributors"
+  },
+  "license": "Apache-2.0"
+}

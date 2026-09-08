@@ -3,6 +3,7 @@ package appliance
 import (
 	"context"
 	"encoding/json"
+	"github.com/bradlnz/kiwidefender/internal/model"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -67,5 +68,49 @@ func TestDurableRetryTokenRotationAndCursor(t *testing.T) {
 	}
 	if err = d.Flush(context.Background()); err != nil || accepted != 2 {
 		t.Fatal("cursor repeated data", err, accepted)
+	}
+}
+
+func TestForwardBatchesCatchUpAndKeepCursor(t *testing.T) {
+	root := t.TempDir()
+	os.Chmod(root, 0700)
+	token := filepath.Join(root, "token")
+	os.WriteFile(token, []byte(strings.Repeat("a", 64)), 0600)
+	d, err := Open(filepath.Join(root, "spool"), "http://127.0.0.1", token, http.DefaultClient)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	events := filepath.Join(root, "events")
+	os.Mkdir(events, 0700)
+	var content strings.Builder
+	for i := 0; i < model.MaxEventBatch+1; i++ {
+		content.WriteString(`{"kind":"process.sample"}` + "\n")
+	}
+	os.WriteFile(filepath.Join(events, "events.jsonl"), []byte(content.String()), 0600)
+	for i := 0; i < 3; i++ {
+		if err := d.Forward(events, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries, _ := os.ReadDir(d.Dir)
+	counts := []int{}
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), ".json") || e.Name() == "cursor.json" {
+			continue
+		}
+		b, _ := os.ReadFile(filepath.Join(d.Dir, e.Name()))
+		var item struct {
+			Body struct {
+				Events []json.RawMessage `json:"events"`
+			} `json:"body"`
+		}
+		if err := json.Unmarshal(b, &item); err != nil {
+			t.Fatal(err)
+		}
+		counts = append(counts, len(item.Body.Events))
+	}
+	if len(counts) != 2 || counts[0] != model.MaxEventBatch || counts[1] != 1 {
+		t.Fatal(counts)
 	}
 }

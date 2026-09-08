@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Build deterministic Linux release archives with a pinned Go toolchain.
-No network dependencies are needed after the toolchain has been installed.
+Populate the pinned Go module cache before building offline.
 Checksums/provenance here are NOT signatures or independent attestations.
 """
 
@@ -58,6 +58,7 @@ def main():
     image_data = dist / "image-data"
     image_data.mkdir(exist_ok=True)
     (image_data / ".keep").write_bytes(b"")
+    subprocess.run(["python3", "scripts/build_portal_ui.py"], cwd=ROOT, env=dict(os.environ, GOPROXY="off", GOFLAGS="-mod=readonly"), check=True)
     hashes = []
     for arch in ("amd64", "arm64"):
         binary = dist / ("linux_" + arch) / "kiwidefender"
@@ -102,9 +103,11 @@ def main():
             "arch": arch,
             "binary_sha256": digest,
             "provenance": "unsigned build metadata",
-            "third_party_go_modules": [],
+            "third_party_go_modules": {"collector": [], "scanner": ["github.com/pandatix/go-cvss", "golang.org/x/mod"], "portal_ui": ["github.com/vugu/vugu", "github.com/vugu/vjson", "github.com/vugu/xxhash"]},
         }
         files = {
+            "LICENSE": ((ROOT / "LICENSE").read_bytes(), 0o644),
+            "THIRD_PARTY_NOTICES.md": ((ROOT / "THIRD_PARTY_NOTICES.md").read_bytes(), 0o644),
             "kiwidefender": (data, 0o755),
             "VERSION": ((version + "\n").encode(), 0o644),
             "BUILDINFO.json": (
@@ -180,10 +183,31 @@ def main():
             "deploy/kiwidefender-index.conf",
             "deploy/appliance.environment.example",
             "docs/fleet.md",
+            "docs/mcp.md",
+            "docs/ai-integrations.md",
+            "scripts/setup_ai.py",
+            "docs/code-scanning.md",
+            "docs/setup.md",
+            "docs/auth-and-couchdb.md",
+            "docs/agent-telemetry.md",
             "docs/appliance-scanner-plan.md",
             "scripts/provision_appliance.py",
+            "scripts/setup_couchdb.py",
+            "scripts/setup_codex_telemetry.py",
+            "deploy/compose.dev.yaml",
+            "deploy/kubernetes.yaml",
+            "deploy/kubernetes.Dockerfile",
+            "deploy/kubernetes.Dockerfile.dockerignore",
+            "deploy/kubernetes-entrypoint.sh",
+            "docs/kubernetes.md",
+            "docs/portal-ui.md",
+            "deploy/couchdb.ini",
+            "CONTRIBUTING.md",
         ):
             files[path] = ((ROOT / path).read_bytes(), 0o644)
+        for plugin_file in sorted((ROOT / "integrations/kiwidefender").rglob("*")):
+            if plugin_file.is_file():
+                files[str(plugin_file.relative_to(ROOT))] = (plugin_file.read_bytes(), 0o644)
         files["scripts/install_appliance.sh"] = (
             (ROOT / "scripts/install_appliance.sh").read_bytes(),
             0o755,
@@ -204,7 +228,7 @@ def main():
             "deploy/kiwidefender.service",
         ):
             files[path] = ((ROOT / path).read_bytes(), 0o644)
-        # A minimal dependency inventory, explicitly scoped to this stdlib-only binary.
+        # Dependency inventory for the collector, portal and scanner binaries.
         sbom = {
             "bomFormat": "CycloneDX",
             "specVersion": "1.6",
@@ -217,6 +241,11 @@ def main():
                 }
             },
             "components": [
+                {"type": "library", "name": "github.com/vugu/vugu", "version": "v0.5.1", "purl": "pkg:golang/github.com/vugu/vugu@v0.5.1"},
+                {"type": "library", "name": "github.com/vugu/vjson", "version": "v0.0.0-20200505061711-f9cbed27d3d9", "purl": "pkg:golang/github.com/vugu/vjson@v0.0.0-20200505061711-f9cbed27d3d9"},
+                {"type": "library", "name": "github.com/vugu/xxhash", "version": "v0.0.0-20191111030615-ed24d0179019", "purl": "pkg:golang/github.com/vugu/xxhash@v0.0.0-20191111030615-ed24d0179019"},
+                {"type":"library", "name":"github.com/pandatix/go-cvss", "version":"v0.6.4", "purl":"pkg:golang/github.com/pandatix/go-cvss@v0.6.4"},
+                {"type":"library", "name":"golang.org/x/mod", "version":"v0.40.0", "purl":"pkg:golang/golang.org/x/mod@v0.40.0"},
                 {
                     "type": "library",
                     "name": "Go runtime and standard library",

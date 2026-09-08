@@ -1,0 +1,137 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kiwidefender
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kiwidefender-cluster
+  namespace: kiwidefender
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kiwidefender-cluster-reader
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "replicationcontrollers", "services", "nodes", "namespaces"]
+    verbs: ["get", "list"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets", "statefulsets", "daemonsets"]
+    verbs: ["get", "list"]
+  - apiGroups: ["batch"]
+    resources: ["jobs", "cronjobs"]
+    verbs: ["get", "list"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses", "networkpolicies"]
+    verbs: ["get", "list"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["roles", "rolebindings", "clusterroles", "clusterrolebindings"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kiwidefender-cluster-reader
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kiwidefender-cluster-reader
+subjects:
+  - kind: ServiceAccount
+    name: kiwidefender-cluster
+    namespace: kiwidefender
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: kiwidefender-cluster-state
+  namespace: kiwidefender
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: kiwidefender-cluster
+  namespace: kiwidefender
+spec:
+  # Configure the image, credentials and endpoint before enabling scheduling.
+  suspend: true
+  schedule: "17 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 1200
+      template:
+        metadata:
+          labels:
+            app: kiwidefender-cluster
+        spec:
+          serviceAccountName: kiwidefender-cluster
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: appliance
+              image: kiwidefender-kubernetes:private
+              imagePullPolicy: IfNotPresent
+              env:
+                - name: KIWIDEFENDER_INDEX_URL
+                  valueFrom:
+                    configMapKeyRef:
+                      name: kiwidefender-cluster
+                      key: index-url
+                - name: KIWIDEFENDER_CLUSTER_ID
+                  valueFrom:
+                    configMapKeyRef:
+                      name: kiwidefender-cluster
+                      key: cluster-id
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests:
+                  cpu: 250m
+                  memory: 512Mi
+                limits:
+                  cpu: "2"
+                  memory: 2Gi
+              volumeMounts:
+                - name: state
+                  mountPath: /state
+                - name: work
+                  mountPath: /work
+                - name: tmp
+                  mountPath: /tmp
+                - name: credentials
+                  mountPath: /credentials
+                  readOnly: true
+          volumes:
+            - name: state
+              persistentVolumeClaim:
+                claimName: kiwidefender-cluster-state
+            - name: work
+              emptyDir:
+                sizeLimit: 128Mi
+            - name: tmp
+              emptyDir:
+                sizeLimit: 1Gi
+            - name: credentials
+              secret:
+                secretName: kiwidefender-cluster-credentials
+                defaultMode: 0440

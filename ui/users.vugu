@@ -1,0 +1,14 @@
+<section class="card"><div class="card-heading"><div><h2>Create or edit a user</h2><p>Disabling an account, resetting its password or changing its role revokes its sessions.</p></div></div>
+  <form class="card-body" @submit="event.PreventDefault(); c.App.SaveUser()">
+    <label for="user-name">Username</label><input id="user-name" required maxlength="64" autocomplete="off" .value="c.App.UserName" @input='c.App.UserName = event.PropString("target", "value")'/>
+    <label for="user-password">Password</label><input id="user-password" type="password" autocomplete="new-password" maxlength="128" placeholder="12–128 bytes; leave blank to keep an existing password" .value="c.App.UserPassword" @input='c.App.UserPassword = event.PropString("target", "value")'/>
+    <label for="user-role">Role</label><select id="user-role" .value="c.App.UserRole" @change='c.App.UserRole = event.PropString("target", "value")'><option value="viewer">viewer</option><option value="operator">operator</option><option value="admin">admin</option></select>
+    <label class="check"><input type="checkbox" .checked="c.App.UserDisabled" @change='c.App.UserDisabled = event.PropBool("target", "checked")'/>Disable account</label>
+    <button type="submit" class="primary" :disabled="c.App.UsersBusy">Save user</button>
+  </form>
+  <main:Skeleton vg-if="c.App.UsersBusy &amp;&amp; c.App.Accounts == nil" Label="Loading users…"></main:Skeleton>
+  <main:Panel vg-if="c.App.Accounts != nil" :Data="c.App.UsersPanel()"></main:Panel>
+</section>
+<script type="application/x-go">
+type Users struct { App *Root }
+</script>

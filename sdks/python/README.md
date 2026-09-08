@@ -1,5 +1,7 @@
 # KiwiDefender for Python
 
+Licensed under [Apache-2.0](LICENSE). Registry publication remains disabled during private validation.
+
 Private **0.1.0a1** preview. Installable wheel and source distribution for local
 request/tool **authorization**. No runtime dependencies. Python 3.11 or later.
 This is not a WAF, binary/malware scanner, authentication provider or OS sandbox.

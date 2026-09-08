@@ -127,6 +127,7 @@ func run() error {
 		w.Write([]byte("ok\n"))
 	})
 	mux.Handle("POST /v1/agent-calls", calls.Auth(calls))
+	mux.Handle("POST /v1/logs", calls.Auth(calls))
 	mux.Handle("GET /readyz", calls.Auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if !pipe.Ready() || !healthy(procOK.Load(), procLast.Load(), *interval) || (*dockerSocket != "" && (!healthy(dockerOK.Load(), dockerLast.Load(), *dockerInterval) || !streamOK.Load())) {

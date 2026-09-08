@@ -1,0 +1,11 @@
+<section class="card"><div class="card-heading"><div><h2>Installed packages</h2><p>Inspect package identity, available updates and advisory evidence for a selected scan.</p></div></div>
+  <form class="filters" @submit="event.PreventDefault(); c.App.PackageOffset = 0; c.App.LoadPackages()">
+    <select aria-label="Package scan" .value='c.App.PackageScan.Text("id")' @change='c.App.SelectPackageScan(event.PropString("target", "value"))'><option vg-for="_, scan := range c.App.PackageScans" :value='scan.Text("id")' vg-content='scan.Text("appliance_id") + " · " + scan.Text("artifact")'></option></select>
+    <input type="search" aria-label="Search installed packages" placeholder="Package name" .value="c.App.PackageQuery" @input='c.App.PackageQuery = event.PropString("target", "value")'/><button type="submit" class="primary">Search packages</button>
+  </form>
+  <main:Skeleton vg-if="c.App.PackageBusy &amp;&amp; c.App.PackageResult == nil" Label="Loading packages…"></main:Skeleton>
+  <main:Panel vg-if="c.App.PackageResult != nil" :Data="c.App.PackagesPanel()"></main:Panel>
+</section>
+<script type="application/x-go">
+type Packages struct { App *Root }
+</script>

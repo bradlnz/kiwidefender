@@ -48,7 +48,7 @@ jobs:
           go-version-file: .go-version
           cache: false
       - name: Real Docker Engine integration
-        run: make docker-test
+        run: make docker-test docker-fleet-test
   security:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -85,6 +85,8 @@ jobs:
           make portal
           node --check internal/portal/web/app.js
           /tmp/portal-browser-env/bin/python scripts/portal_browser.py bin/kiwidefender-portal
+          /tmp/portal-browser-env/bin/python scripts/auth_browser.py bin/kiwidefender-portal
+          /tmp/portal-browser-env/bin/python scripts/runtime_browser.py bin/kiwidefender-portal
         env:
           PORTAL_SCREENSHOTS: test-results/portal
       - name: Portal browser evidence (synthetic fixtures)

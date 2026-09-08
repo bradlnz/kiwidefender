@@ -1,0 +1,4 @@
+<section class="skeleton" role="status"><span class="sr-only" vg-content="c.Label"></span><div aria-hidden="true"><div vg-for="i := 0; i < 6; i++" class="skeleton-line"></div></div></section>
+<script type="application/x-go">
+type Skeleton struct { Label string }
+</script>

@@ -1,410 +1,335 @@
 <p align="center">
-  <img src="assets/kiwidefender-logo.webp" alt="KiwiDefender — a green kiwi guarding a shield with process nodes" width="192" height="192">
+  <img src="assets/kiwidefender-logo.webp" alt="KiwiDefender kiwi and shield" width="192" height="192">
 </p>
-
 <h1 align="center">KiwiDefender</h1>
-
 <p align="center">
-  <strong>Know what runs. Understand what your agents do.</strong><br>
-  Linux process monitoring, container context, and a local security console.<br>
-  Built in Go. Evidence-led findings. AI assistance on your terms.
+  <strong>A security engine for self-hosted infrastructure.</strong><br>
+  Know what runs on your servers. See what your agents do.<br>
+  Linux appliances, container visibility, code scans, OS patch evidence and agent telemetry<br>
+  in a portal and CouchDB database you operate yourself.
 </p>
-
 <p align="center">
-  <img alt="Built in Go" src="https://img.shields.io/badge/built%20with-Go-00ADD8?logo=go&amp;logoColor=white">
-  <img alt="Platform: Linux" src="https://img.shields.io/badge/platform-Linux-162b30">
-  <img alt="Docker monitoring" src="https://img.shields.io/badge/containers-Docker-2496ED">
-  <img alt="Local security console" src="https://img.shields.io/badge/console-local%20first-65d46e">
-</p>
-
-<p align="center">
+  <a href="docs/setup.md">Linux · Mac · Windows setup</a> ·
+  <a href="#install-an-appliance">Install an appliance</a> ·
   <a href="#portal-preview">Screenshots</a> ·
-  <a href="#quick-start">Collector</a> ·
-  <a href="#security-portal">Security portal</a> ·
-  <a href="#agent-instrumentation">Instrumentation</a> ·
-  <a href="#docker-and-deployment">Deployment</a> ·
-  <a href="docs/production.md">Release contract</a> ·
-  <a href="SECURITY.md">Security</a>
+  <a href="SECURITY.md">Security</a> ·
+  <a href="LICENSE">Apache-2.0</a>
 </p>
 
----
+> **Private validation, preparing for open-source release.** The source is licensed
+> under Apache-2.0. Repository visibility and registry publication remain private
+> until the release gates are complete. There is no public download or hosted service
+> to sign up for. This preview is not production certification.
 
-## Why KiwiDefender?
+## Built for self-hosted workloads
 
-An agent run can invoke tools, create child processes, and execute work inside
-containers. KiwiDefender makes those observations useful without collecting prompts
-or tool payloads. Its independent local console adds scanner-backed finding review
-and optional AI explanations without giving a browser control of the Docker daemon.
+KiwiDefender brings runtime observations and software inventory together across
+Linux servers, VMs and containers. You run the collection, indexing, storage and
+browser console on your own infrastructure. No mandatory cloud account or AI
+subscription is required.
 
-- **Observe execution:** process identities, parent relationships, CPU, memory, Docker resource counters, and instrumented agent traces.
-- **Investigate evidence:** search tagged appliance scans, inspect affected packages and fixed versions, and record review decisions.
-- **Control AI access:** encrypted provider keys, write-only settings, and explicit confirmation before sending selected finding metadata.
+- **Linux and container visibility:** process identity, resource use, Docker inventory and lifecycle events, with inspectable metadata, resource charts and memory gauges.
+- **Package and patch evidence:** searchable installed inventory, package detail panels, available repository updates, observed version changes and OSV CVSS 2/3/4 severity.
+- **Agent activity:** explicitly instrumented tool/model calls, latency, outcomes and bounded metadata; no prompt or tool-result storage.
+- **Multiple appliances:** unique node credentials, HTTPS delivery, searchable tags, heartbeats and durable retry queues.
+- **Go + WebAssembly UI:** Vugu components render the console locally in your browser; no CDN or Node build toolchain.
+- **Your access controls:** first-launch administrator setup, Admin / Operator / Viewer accounts, and token-free local development after setup.
+- **Local code scans:** link working trees on a scanning node; inspect dependency CVEs and bounded static audit findings without running repository scripts.
+- **OAuth MCP:** an optional read-only HTTP endpoint for external clients, with token introspection and explicit mappings to existing users. The AI settings page has been removed.
 
-All executables use the Go standard library and embed their assets. There is no
-Node runtime, frontend CDN, mandatory cloud account, or automatic outbound telemetry.
-Bounded queues, fixed worker pools, and limited recent views are design choices—not
-unmeasured claims of zero overhead. The collector and portal do not block or remediate
-workloads. Separate opt-in protection libraries can reject covered requests/tool calls
-before invoking the downstream handler.
+The Go executables embed the Vugu WebAssembly UI and use pinned CVSS and Go manifest parsers. CouchDB persists the
+central workspace. Advisory queries use external OSV/Arch sources where supported;
+unsupported or unavailable coverage is shown explicitly. An empty finding list is
+not an assurance that a workload is safe.
 
-> **Status:** `main` includes the hardened collector and the optional
-> **0.3.0-rc.1 security portal**, merged through
-> [PR #1](https://github.com/bradlnz/kiwidefender/pull/1) and
-> [PR #3](https://github.com/bradlnz/kiwidefender/pull/3).
-> The portal remains a local, single-admin preview—not a production certification,
-> or a deployment to your infrastructure. A separate authenticated HTTPS index accepts
-> appliance reports; see [fleet deployment and coverage](docs/fleet.md).
-
-## Inline application protection preview
-
-`main` also includes the opt-in libraries from [PR #7](https://github.com/bradlnz/kiwidefender/pull/7):
-Go [`pkg/protection`](pkg/protection) and the private [Node SDK](sdks/node) provide
-local request/tool admission; Go [`pkg/inspection`](pkg/inspection) adds bounded
-payload inspection and a local ClamAV gate. They are not automatically enabled in
-the collector or portal. Follow [integration and policy semantics](docs/inline-protection.md)
-and [payload coverage and limits](docs/payload-inspection.md) before using them.
-
-These are cooperative call-site guards, not kernel-level process prevention or
-complete OWASP coverage. Rails/.NET SDKs, Node payload inspection, a mature CRS
-integration, signed policy distribution, portal decision views and Kubernetes
-integration still require implementation and validation. Track the application
-protection requirements in [Issue #6](https://github.com/bradlnz/kiwidefender/issues/6)
-and Kubernetes work in [Issue #4](https://github.com/bradlnz/kiwidefender/issues/4).
-
-## Portal preview
-
-Explore the running **0.3.0-rc.1 security portal** below.
-Follow [Security portal](#security-portal) or the
-[portal setup guide](docs/portal.md) to launch your own local workspace from `main`.
-
-> **Real interface, demo evidence.** These are browser screenshots of the running
-> portal, not design mockups. The four `DEMO-ADVISORY` entries are synthetic examples,
-> not real CVEs or findings from your infrastructure. Runtime panels are intentionally
-> empty; providers are disabled and no real API keys or provider requests were used.
-
-![KiwiDefender overview with synthetic scanner findings, workspace health, and empty runtime activity](assets/screenshots/portal-overview.png)
-
-<p align="center"><sub>Overview — scanner findings and workspace visibility, without an invented all-clear.</sub></p>
-
-<details>
-<summary><strong>Explore findings, AI settings, and the mobile layout</strong></summary>
-
-### Findings review
-
-Inspect reported severity, affected packages, installed/fixed versions, scan coverage,
-and manual triage. The example advisories below are deliberately labelled `DEMO`.
-
-![Findings table showing four synthetic DEMO advisories, severity filters, package versions, and triage](assets/screenshots/portal-findings.png)
-
-### AI settings
-
-Configure provider keys and model IDs. Saved key fields remain empty; providers stay
-disabled in this demonstration. Saving settings does not send a provider request.
-
-![AI settings showing a disabled demonstration provider with a saved key and an empty replacement-key field](assets/screenshots/portal-ai-settings.png)
-
-### Mobile console
-
-The same portal and demo evidence at a 390-pixel viewport. Tables and navigation
-retain their normal in-panel scrolling; the document itself does not overflow.
-
-<p align="center">
-  <img src="assets/screenshots/portal-mobile.png" alt="KiwiDefender responsive mobile overview with synthetic demo findings" width="390">
-</p>
-
-</details>
-
-[Capture provenance and reproduction instructions](assets/screenshots/README.md) ·
-[Source revision, browser, dimensions, and image checksums](assets/screenshots/capture.json)
-
-## Quick start
-
-On Linux, install a supported, patched Go toolchain, Git, Make, Python 3, and OpenSSL.
-Release packaging requires the exact compiler in [`.go-version`](.go-version).
-The Go 1.23 source-language baseline does not make that old compiler a release choice.
-
-```sh
-git clone --branch main git@github.com:bradlnz/kiwidefender.git
-cd kiwidefender
-make check
-
-umask 077
-mkdir -p secrets
-test -e secrets/token || openssl rand -hex 32 > secrets/token
-
-# Host monitoring first; no Docker daemon is required for this command.
-./bin/kiwidefender \
-  --token-file=secrets/token \
-  --data-dir=./data \
-  --docker-socket=
+```mermaid
+flowchart LR
+  A[Linux appliance A<br/>Collector + scanner] -->|HTTPS / unique token| P[Self-hosted portal<br/>Fleet index + RBAC]
+  B[Linux appliance B<br/>Collector + scanner] -->|HTTPS / unique token| P
+  P --> D[(Your CouchDB)]
+  U[Mac / Windows / Linux browser] -->|Local access or SSH tunnel| P
 ```
 
-Events are written to `data/events.jsonl`. The default collector API is
-`127.0.0.1:4319`. Keep this process running for runtime observations in the portal.
+The collector and scanner observe and report; they do not install patches or kill
+processes. Separate opt-in [Go, Node, Python and Ruby application guards](docs/inline-protection.md)
+can reject covered operations at instrumented call sites. See each [SDK](sdks) for
+its actual coverage. Native macOS/Windows host collection is not implemented.
+
+## Install an appliance
+
+An appliance is a **Linux collector and scanner installed on the host you want to
+observe**. It connects to your central portal's HTTPS ingestion listener. Install
+one on each Linux host or VM; monitoring a guest does not monitor its hypervisor.
+
+1. [Set up the central portal and CouchDB](docs/setup.md#central-portal-and-couchdb).
+2. [Provision a unique token and trusted index certificate](docs/setup.md#connect-a-linux-appliance) for this node.
+3. On a Linux systemd host, use a private, verified build for its architecture, or
+   run `make build` from your authorized source checkout. Then:
+
+```sh
+chmod 600 ./edge-01.token
+sudo bash scripts/install_appliance.sh \
+  --index-url=https://index.example:4330 \
+  --token-file=./edge-01.token \
+  --environment=production \
+  --region=brisbane \
+  --ca-file=./index-ca.crt \
+  --dry-run
+```
+
+Replace the example hostname and paths with your deployment values. Remove
+`--dry-run` to install and start both services. Omit `--ca-file` when the index
+certificate is already trusted by the host. The installer does not download
+binaries or provision the central server, certificates or firewall.
+
+```sh
+sudo systemctl is-active kiwidefender kiwidefender-appliance
+sudo journalctl -u kiwidefender -u kiwidefender-appliance -n 50 --no-pager
+```
+
+Confirm this node is **CONNECTED** in **Fleet index**, with package inventory and
+fresh runtime records. Repeat with a different identity/token on the second node.
+Docker monitoring is an explicit additional configuration step; it is disabled by
+the installer. [Complete installation, Docker access, upgrades and troubleshooting →](docs/setup.md)
+
+| Your computer | Setup path | What is monitored |
+| --- | --- | --- |
+| Linux | Native appliance on a Linux systemd host | That host and explicitly configured Docker workloads |
+| macOS | Browser/SSH to a Linux server, or a Linux VM for development | The Linux host/guest; not macOS processes or patches |
+| Windows | Browser/SSH to a Linux server, or Ubuntu under WSL2 for development | The Linux host/WSL guest; not Windows processes or updates |
+
+[Mac setup](docs/setup.md#macos) · [Windows setup](docs/setup.md#windows) ·
+[Linux setup](docs/setup.md#linux-prerequisites)
 
 ## Security portal
 
-The **separate** `kiwidefender-portal` executable serves a responsive web console on
-`127.0.0.1:4320`. It reads recent collector JSONL; it does not need Docker socket
-access and does not execute scanners or remediation. Optional local AI uses the
-current user's Codex, Claude or Gemini CLI login, with model tools disabled.
-
-| View                       | What you can do                                                                                                          |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| **Overview**               | See unresolved scanner findings, recently observed processes/containers, and telemetry freshness                         |
-| **Findings**               | Search native appliance scans by appliance, tag, package, artifact, advisory, severity and status; persist manual triage |
-| **Fleet index**            | Search Linux package inventory and runtime records with exact tags, pagination and appliance freshness                   |
-| **OS patches**             | Track known host security fixes and observed package version changes between scans                                      |
-| **Processes / Containers** | Browse a bounded recent view of the collector's actual observations                                                      |
-| **Agent calls**            | Review instrumented operations, latency, status, and self-reported process correlation                                   |
-| **AI settings**            | Configure OpenAI/Anthropic keys and model IDs; enable, test access, replace, or delete local credentials                 |
-| **Activity log**           | Review the latest administrative changes and outbound AI request intents                                                 |
-
-In another terminal, from the repository directory:
+On your central Linux machine, build the binaries and start development CouchDB:
 
 ```sh
-make portal
+make build portal
+python3 scripts/setup_couchdb.py
 umask 077
-mkdir -p portal-secrets
-chmod 700 portal-secrets
-# First-time provisioning only; these commands refuse to replace existing files.
-(set -C; openssl rand -hex 32 > portal-secrets/admin.token)
-(set -C; openssl rand -hex 32 > portal-secrets/master.key)
+mkdir -p portal-secrets data
+chmod 700 portal-secrets data
+# First launch only: preserve any existing encryption key.
+test -e portal-secrets/master.key || openssl rand -hex 32 > portal-secrets/master.key
 
 ./bin/kiwidefender-portal \
-  --events-dir=./data \
-  --state-dir=./portal-data \
-  --admin-token-file=./portal-secrets/admin.token \
-  --master-key-file=./portal-secrets/master.key
+  --local-ai=false \
+  --events-dir=./data --state-dir=./portal-data \
+  --master-key-file=./portal-secrets/master.key \
+  --couchdb-url=http://127.0.0.1:5984/kiwidefender \
+  --couchdb-credentials-file=./portal-secrets/couchdb.json
 ```
 
-Open `http://127.0.0.1:4320` and enter the portal admin token. The admin token,
-encryption master key, collector token, and provider API keys are separate secrets.
-Do not share them in issues or commit them. Back up the master key separately from
-portal state; overwriting or losing it prevents decryption of stored provider keys.
+Open `http://127.0.0.1:4320`. **First launch asks you to create an administrator**;
+there is no default username, password or browser login token. Create additional
+accounts on **Users**. Add `--auth-mode=local` for token-free local development
+after initial setup; local access then has administrator permissions. Default
+`users` mode requires account login. Appliance and collector ingestion tokens remain
+separate and required.
 
-Local AI prefers detected Codex, Claude or Gemini CLI logins before API-key
-providers. See [AI setup](docs/portal.md#configure-ai-providers) for account detection
-and `--local-ai=false` to disable it.
+This command starts the portal; it does not start collectors. A new workspace shows
+missing telemetry until appliances deliver records. For a same-host system service,
+use the collector's actual events directory and service-account permissions.
+Read [setup](docs/setup.md), [roles and migration](docs/auth-and-couchdb.md), and
+[the portal contract](docs/portal.md). Existing file-backed state requires the explicit
+one-time `--couchdb-migrate` option; preserve the master key and back up state first.
 
-### Connect KiwiDefender scanner appliances
+## Local repository scans
 
-Install both appliance services with [`scripts/install_appliance.sh`](scripts/install_appliance.sh).
-See [the installer command and prerequisites](docs/fleet.md#deploy-each-appliance).
+Enable local browsing with `--repositories-root=/path/containing/checkouts` on the
+portal. Under **Code scans → Explore local repositories**, open a folder and select
+**Scan repository**. Administrators and operators can scan; viewers can read the
+resulting reports. Scans run in the background and persist to the workspace.
 
-The native scanner detects Linux package managers independently of distro names,
-inventories optional Docker filesystems and Go modules, then pushes tagged reports
-to our central index. Advisory matching uses OSV and Arch where supported; inventory
-coverage is broader. There is no scan-file import or Trivy path. See the exact
-[support matrix and fleet deployment guide](docs/fleet.md).
+For repositories on remote scanning nodes, add
+`--repo-dir=/absolute/path/to/checkout` to an appliance scanner's existing
+command, preserving its delivery configuration. Repeat the flag for multiple
+repositories. The next scan appears under **Code scans** with the scanning node,
+repository path, dependency inventory, coverage and findings.
 
-Provision a unique appliance token in the portal's private JSON token map and enable
-its separate ingestion listener. Non-loopback ingestion requires TLS. Then run:
+To inspect a checkout and write a local report without delivering it:
 
 ```sh
-make scanner
-./bin/kiwidefender-scan \
-  --index-url=https://index.example:4330 \
-  --token-file=/etc/kiwidefender/scanner.token \
-  --docker-socket=/var/run/docker.sock \
-  --tag environment=production \
-  --tag region=brisbane
+./bin/kiwidefender-scan --repository-report /absolute/path/to/checkout > repository-scan.json
 ```
 
-The server derives appliance identity from the credential and indexes the supplied
-bounded tags with artifacts, packages and advisories. See [docs/portal.md](docs/portal.md)
-for central listener configuration and security limits.
+Current dependency coverage is `go.mod`, npm `package-lock.json` v2/v3 and exactly
+pinned `requirements.txt`. Static checks identify private-key headers, explicit
+root Dockerfile users and unpinned base-image references. Source contents and key
+material are not sent to OSV; package names, ecosystems and versions are. This is
+a bounded working-tree audit, not full SAST, Git history scanning or proof of
+runtime exploitability. [Linking, limits and audit rules →](docs/code-scanning.md)
 
-### AI keys stay server-side
+## MCP and authentication
 
-Provider keys are encrypted at rest using AES-256-GCM under the separately provisioned
-master key. Saved keys are never returned by the settings API or put in browser
-storage. Saving a key makes no provider request. Optional model-access tests and
-finding explanations require explicit confirmation and an enabled provider.
+The optional `/mcp` endpoint uses **OAuth**, independently of browser login mode.
+External clients discover the authorization provider through protected-resource
+metadata, obtain an audience-bound access token, and receive only read-only
+`fleet_status` and `search_fleet` tools. Every request checks token validity, expiry,
+audience, issuer, scope and the mapped local user's current role/disabled state.
 
-Before requesting an explanation, the console previews the selected advisory ID,
-package name, installed/fixed versions, severity and severity source. Only those
-finding fields are sent; raw reports, artifact paths, event logs and other keys are
-excluded. AI output is unverified plain-text advice: it does not modify evidence or
-execute actions. Provider charges and retention policies can apply.
+Configure an OAuth provider supporting authorization code with PKCE and token
+introspection, then start the portal with `--mcp-config=/private/path/mcp.json`.
+[Configuration and client setup →](docs/mcp.md). MCP stays disabled until a provider
+and explicit subject mappings are configured. Local development remains token-free
+after first-user setup; it does not bypass OAuth on MCP.
 
-Read the [portal setup and security contract](docs/portal.md) for session/CSRF/origin
-controls, local TLS, SSH forwarding, limits, key custody, and validation requirements.
-Do not expose this single-admin console through a public proxy.
+The AI settings navigation and form are removed. Existing encrypted credentials
+and authenticated explanation APIs remain compatible for existing installations.
+
+## AI plugins and skills
+
+The private [KiwiDefender plugin](integrations/kiwidefender) includes fleet
+investigation and code-audit skills for **Codex and Claude Code**. Install both
+clients' standalone skills from this checkout:
+
+```sh
+python3 scripts/setup_ai.py --client both --user          # Preview
+python3 scripts/setup_ai.py --client both --user --apply  # Install without overwriting
+```
+
+Then configure and authenticate the client's OAuth MCP connection. Claude Code
+can also load the bundle with `claude --plugin-dir /absolute/path/to/integrations/kiwidefender`.
+Use the standalone skills or the plugin to avoid duplicate entries. No hooks or
+background commands are installed. [Codex, Claude Code, other clients, Windows and
+project-scoped setup →](docs/ai-integrations.md)
+
+## Current validation status
+
+This is an active private build. Automated checks cover the portal, role enforcement,
+CouchDB persistence, isolated Docker nodes, repository parsing/static checks and
+OAuth rejection paths. OAuth tests use a local test issuer; deployment against a
+selected real provider and MCP client still needs validation. Proxmox guest, native
+ARM64 and Mac/Windows guest setup remain release gates. No public release or
+repository visibility change is authorized by these development updates.
+
+## Portal preview
+
+These are fresh, unmodified browser captures of the running portal. The two demo
+appliances, package updates and four `DEMO-ADVISORY` records are **synthetic documentation
+fixtures**, not assessments of deployed infrastructure. The process/container/call charts also
+use labelled demo metadata. Docker validation uses a separate disposable lab.
+
+![Self-hosted security overview with labelled demo findings](assets/screenshots/portal-overview.png)
+
+<details>
+<summary><strong>First launch, multiple nodes, patch evidence, findings and mobile</strong></summary>
+
+### Create the first administrator
+
+![First-launch administrator setup with username and password confirmation](assets/screenshots/portal-setup.png)
+
+### Search multiple appliances
+
+![Fleet index with two connected synthetic demo appliances](assets/screenshots/portal-fleet.png)
+
+### Review available OS updates
+
+![OS patch view with synthetic repository updates for two appliances](assets/screenshots/portal-patches.png)
+
+![OS package details with architecture, installed and available versions](assets/screenshots/portal-package-details.png)
+
+### Inspect linked repositories
+
+![Code scans with a labelled synthetic linked repository](assets/screenshots/portal-code.png)
+
+### Investigate findings
+
+![Four labelled demo advisories with severity and triage controls](assets/screenshots/portal-findings.png)
+
+### Inspect processes and resource usage
+
+![Process CPU and memory charts with inspectable records](assets/screenshots/portal-processes.png)
+
+### Review containers
+
+![Container resource charts and inventory; Inspect opens limits and usage gauges](assets/screenshots/portal-containers.png)
+
+![Container details with full identity, reported memory limit and usage gauge](assets/screenshots/portal-container-details.png)
+
+### Understand agent calls
+
+![Agent-call latency and outcome charts with trace details available through Inspect](assets/screenshots/portal-calls.png)
+
+### Mobile console
+
+<img src="assets/screenshots/portal-mobile.png" alt="Mobile security overview" width="390">
+
+</details>
+
+[Capture provenance and reproduction](assets/screenshots/README.md) ·
+[Browser, source and image checksums](assets/screenshots/capture.json)
 
 ## Agent instrumentation
 
-In a separate terminal, send the runnable agent/tool example to the collector:
+Agent calls require instrumentation or a supported exporter; discovering a process
+alone cannot reveal its tool calls. Use [the Go agent-call SDK](pkg/agentcall) or
+[the collector API contract](docs/architecture.md). [Agent telemetry setup](docs/agent-telemetry.md)
+includes the supported Codex OTLP HTTP/JSON exporter and its restart requirement.
+The adapter accepts selected metadata, not arbitrary OTLP/protobuf traffic.
+
+Use **Inspect** or select a chart bar to open process, container or agent-call details.
+Resource charts compare recent observations; container gauges use reported memory
+limits and process CPU treats 100% as one core. Skeleton loaders cover initial
+connection and initial data requests. Existing results remain visible during refresh
+and repeated searches. Runtime overview reads avoid the full-text index, and
+CouchDB writes no longer hold the read lock during network I/O.
+
+[Cooperative protection](docs/inline-protection.md) and
+[payload inspection](docs/payload-inspection.md) are separate opt-in SDK capabilities.
+They are not kernel enforcement, automatic remediation or complete application coverage.
+
+## Validate before deployment
+
+From a Linux checkout with the toolchain in [`.go-version`](.go-version), Docker,
+Make, Python 3 and OpenSSL:
 
 ```sh
-export KIWIDEFENDER_TOKEN="$(cat secrets/token)"
-go run ./examples/instrumented
+make check             # Race tests, vet, smoke, recovery, fleet and installer checks
+make docker-fleet-test # Isolated portal + CouchDB + two concurrently reporting nodes
+make docker-test       # Real Docker lifecycle, resource samples and call correlation
+make portal-browser    # First-launch, roles, desktop/mobile; requires Playwright
+make node-test ruby-test
 ```
 
-Use [`pkg/agentcall`](pkg/agentcall) around real application operations. `Begin`
-propagates trace/parent context, `Finish` records completion, and `Send` submits calls.
-Report token counts from provider usage metadata, not estimates.
+The Docker fleet test creates its own internal network, private credentials,
+database volume and four containers. No ports, host PID namespace or Docker socket
+are exposed to these containers. It checks first-admin setup, viewer restrictions,
+TLS trust, node-specific package/call records, outage retry, separate package-change
+histories, and persistence across portal/database restarts; it cleans up its resources.
+Offline package fixtures validate plumbing, not live advisory or repository coverage.
 
-| Operation      | Intended use                               |
-| -------------- | ------------------------------------------ |
-| `invoke_agent` | An agent run or delegated agent invocation |
-| `chat`         | A model request                            |
-| `execute_tool` | A tool invocation                          |
-| `mcp.request`  | An MCP request                             |
+See [the release gates](docs/production.md) for native ARM64, Mac/Windows setup,
+Proxmox guest validation, sustained load and OAuth provider/client checks. One portal
+writer per CouchDB database is supported; multiple appliances do not imply multiple
+portal writers or tenant isolation. Recent views and queues are bounded; rotation
+and capacity limits can omit older records.
 
-Other languages can POST authenticated JSON to `/v1/agent-calls` with a
-`{"calls":[...]}` body. Required fields are `trace_id` (32 hex characters), `span_id`
-(16 hex characters), `operation`, `started_at`, `ended_at` (RFC3339), and `status`
-(`ok`, `error`, `cancelled`). See [event types](internal/model/model.go).
-Requests are limited to 64 calls and 256 KiB. Unknown fields are rejected, including
-prompts and tool arguments. Keep secrets out of caller-supplied labels.
+## Contributing and license
 
-Instrumentation is explicit. OS observations do not reveal encrypted model request
-semantics. This is a custom JSON API, not OTLP or automatic framework instrumentation.
-KiwiCode integration is not pre-wired. Correlation uses self-reported boot ID, PID
-namespace, PID, and start time; it is not authenticated caller identity.
+KiwiDefender is licensed under [Apache-2.0](LICENSE). See [CONTRIBUTING.md](CONTRIBUTING.md)
+for development checks. Public release, repository visibility changes and package
+publication remain on hold while functionality is validated. Report security issues
+privately as described in [SECURITY.md](SECURITY.md); do not include raw telemetry or secrets.
 
-## Docker and deployment
+### Portal UI development (Go + Vugu WebAssembly)
 
-Enable Docker monitoring by starting the collector with an accessible Unix socket:
+The portal UI is implemented in `.vugu` components and Go under `ui/`.
+`make portal` generates the components, compiles the Go browser application to
+WebAssembly and embeds its assets in the portal binary. A modern browser with
+JavaScript and WebAssembly enabled is required. No Node build toolchain or CDN is
+needed; the first build downloads the pinned Go dependencies.
 
-```sh
-./bin/kiwidefender --token-file=secrets/token --data-dir=./data \
-  --docker-socket=/var/run/docker.sock
-```
+`make portal-ui` rebuilds only the browser assets. After changing components, use
+`make portal-browser` to run desktop/mobile, setup/RBAC and runtime regression
+checks (requires Python Playwright and Chromium). See [UI implementation](docs/portal-ui.md).
 
-Docker is enabled by default unless `--docker-socket=` is supplied. A rootless daemon
-can use its own absolute socket path. The client negotiates API 1.41–1.45; daemons
-requiring a newer minimum fail explicitly. Procfs permissions and cgroup visibility
-limit which fields/processes can be observed and correlated.
+### Kubernetes appliance
 
-For instrumented containers, share a narrowly permissioned ingestion Unix socket:
-
-```sh
-install -d -m 0750 runtime
-./bin/kiwidefender --token-file=secrets/token --data-dir=./data --listen= \
-  --ingest-socket="$(pwd)/runtime/ingest.sock"
-```
-
-The socket is 0660. Grant trusted workloads appropriate directory/socket group access
-and provision their token separately. Set `KIWIDEFENDER_SOCKET` to the mounted path
-when running the example. Non-loopback collector and portal TCP binds are rejected.
-
-See the [collector deployment guide](docs/deployment.md),
-[collector systemd unit](deploy/kiwidefender.service),
-[collector Compose example](deploy/compose.yaml), and
-[portal systemd template](deploy/kiwidefender-portal.service). The portal template
-shares the collector UID to read 0600 logs; this is not strong process isolation.
-Review host permissions, namespace behaviour, and service hardening before use.
-
-> Access to the Docker socket can confer host control. A `:ro` socket mount does
-> **not** make the Docker API read-only. GET-only client code is not a security
-> boundary after compromise. Do not grant the portal unnecessary Docker permissions.
-
-## Storage and observability
-
-Collector JSONL uses private directories (0700), private files (0600), exclusive
-writers, incomplete-tail recovery, and size-based rotation. Retention is not measured
-in days. Portal findings/triage and encrypted keys live in a separate state directory.
-
-| Collector setting | Default                                    |
-| ----------------- | ------------------------------------------ |
-| Process sampling  | Every 2 seconds                            |
-| Docker statistics | Every 10 seconds; four workers             |
-| Event queue       | 4,096 events                               |
-| Retention         | Five files of up to 32 MiB each            |
-| Ingestion         | Loopback HTTP or Unix socket; bearer token |
-
-CPU 100% means one fully used core. Tune from measured CPU/RSS, scan duration, disk
-rate and retention on representative workloads. `make bench` is a parser benchmark,
-not whole-agent performance evidence. Portal views are bounded recent windows, not
-a complete history; missing/stale telemetry and truncation are surfaced explicitly.
-
-| Collector endpoint | Access          | Meaning                                                     |
-| ------------------ | --------------- | ----------------------------------------------------------- |
-| `GET /healthz`     | Local; no token | Storage pipeline has not failed                             |
-| `GET /readyz`      | Bearer token    | Queue and enabled collector readiness                       |
-| `GET /metrics`     | Bearer token    | Queue, written/synced/dropped records and collector metrics |
-
-A ready collector may still have partial metadata/read failures. Inspect counters.
-Best-effort process/Docker samples can be dropped under overload or lost on a crash.
-
-### Call acknowledgements
-
-HTTP `202` confirms the entire call batch passed successful local-file synchronisation.
-Admission `503` and rate-limit `429` admit no calls. A post-admission `504`, lost
-response or interrupted connection has an unknown persistence outcome. Reconcile
-`call_key = trace_id:span_id` before retrying; persistent deduplication is not provided.
-
-Physical writes are not transactional, local fsync is not replication, and retained
-records eventually expire. Earlier initial builds acknowledged memory only. Reduced
-file-count retention deletes older numeric archives; reducing byte limits below an
-existing retained file size fails startup rather than truncating the file.
-
-## Development and releases
-
-```text
-kiwidefender/
-├── assets/                    # Shared kiwi shield branding
-├── cmd/kiwidefender/           # Collector
-├── cmd/kiwidefender-portal/    # Optional local console
-├── cmd/kiwidefender-scan/      # Native Go dependency scanner
-├── internal/portal/            # Findings, encrypted settings, API and embedded UI
-├── internal/                   # Procfs, Docker, ingestion and local storage
-├── pkg/agentcall/              # Explicit Go instrumentation
-├── scripts/                    # Live/API/browser integration checks
-├── deploy/                     # Linux deployment templates
-└── docs/                       # Architecture, portal and release contracts
-```
-
-```sh
-make check          # Race tests, vet, collector and portal smoke/recovery
-make scanner        # Build the native KiwiDefender dependency scanner
-make portal-test    # Portal authentication, appliance ingestion, triage, vault and restart
-make portal-browser # Playwright browser checks; install tools as documented
-make docker-test    # Real Docker workload and call correlation
-make fuzz           # Bounded parser and policy fuzzing
-make node-test      # Node SDK tests, including shared policy and HTTP regressions
-make release        # Pinned-compiler collector + portal AMD64/ARM64 archives
-make bench          # Procfs parser microbenchmark
-```
-
-CI gates include both Go toolchains, live recovery, real Docker integration,
-`govulncheck`, desktop/mobile portal checks, and deterministic release packaging.
-Consult [Actions](https://github.com/bradlnz/kiwidefender/actions) for actual run results.
-No live AI-provider credentials are used by tests. Release packaging requires a clean,
-committed tree and the pinned compiler. The runtime image remains collector-only;
-the portal is supplied as a separate native binary.
-
-Artifacts remain private and unsigned. Target-host canary/soak tests, full systemd
-validation, live provider-account verification, signing and native ARM64 execution
-remain rollout gates. See the [release contract](docs/production.md).
-
-## Scope and security
-
-The collector does not read process command lines, environments, memory or packet
-payloads. Arbitrary Docker fields and command suffixes are not persisted. Metadata
-labels can still contain sensitive content; this is not universal secret detection.
-The portal only sends approved finding fields to a provider on explicit request.
-
-Process polling misses workloads that live entirely between scans. Docker replay is
-best effort; hidden cgroups or short-lived processes may leave calls unmatched. The
-appliance reports are authenticated but not independently attested; a credential holder
-can submit false contents or tags.
-
-Native macOS/Windows collection, eBPF lifecycle capture, network flow monitoring,
-OTLP adapters, automatic remediation, SSO/RBAC, index replication, and a persistent
-process/call graph are not implemented.
-Docker Desktop does not make this a native macOS/Windows host monitor.
-
-Operate only on authorised workloads. Read [architecture](docs/architecture.md),
-[portal security](docs/portal.md), and [SECURITY.md](SECURITY.md). Report concerns
-privately to the repository owner; do not post keys or raw telemetry in public issues.
-
----
-
-<p align="center">
-  Part of the Kiwi developer-tool family ·
-  <a href="https://github.com/bradlnz/kiwicode">KiwiCode</a><br>
-  Developed in a private repository. No open-source licence has been granted.
-</p>
+The private cluster appliance scans supported images and accessible workload and
+RBAC configuration across namespaces, retaining cluster/resource identity. View
+normalized reports in **Kubernetes**. Scheduling starts suspended; validate your
+lab before enabling it. Node filesystem and runtime evidence require a Linux node
+appliance. [Build, install and validate the cluster appliance](docs/kubernetes.md).

@@ -94,33 +94,67 @@ func (x *SearchIndex) add(d Document) {
 	}
 }
 
-func (s *Store) buildIndex() {
+func buildIndex(snapshot state, kind string) *SearchIndex {
 	x := newSearchIndex()
-	for _, d := range s.data.Records {
-		x.add(d)
+	for _, d := range snapshot.Records {
+		if kind == "" || d.Kind == kind {
+			x.add(d)
+		}
 	}
-	for _, scan := range s.data.Scans {
+	for _, scan := range snapshot.Scans {
 		summary := scan
 		summary.Inventory = nil
 		summary.Findings = nil
 		b, _ := json.Marshal(summary)
-		x.add(Document{scan.ID, "scan", scan.ApplianceID, scan.Tags, scan.ScannedAt, scan.ReceivedAt, b})
-		for _, p := range scan.Inventory {
-			b, _ := json.Marshal(struct {
-				Artifact string `json:"artifact"`
-				Package  any    `json:"package"`
-			}{scan.Artifact, p})
-			x.add(Document{hashID(scan.ID, p.Manager, p.Name, p.Version, p.Architecture), "package", scan.ApplianceID, scan.Tags, scan.ScannedAt, scan.ReceivedAt, b})
+		if kind == "" || kind == "scan" {
+			x.add(Document{scan.ID, "scan", scan.ApplianceID, scan.Tags, scan.ScannedAt, scan.ReceivedAt, b})
 		}
-		for _, f := range scan.Findings {
-			if status, ok := s.data.Triage[f.ID]; ok {
-				f.Status = status
+		if kind == "" || kind == "package" {
+			for _, p := range scan.Inventory {
+				b, _ := json.Marshal(struct {
+					Artifact string `json:"artifact"`
+					Package  any    `json:"package"`
+				}{scan.Artifact, p})
+				x.add(Document{hashID(scan.ID, p.Manager, p.Name, p.Version, p.Architecture, p.Target), "package", scan.ApplianceID, scan.Tags, scan.ScannedAt, scan.ReceivedAt, b})
 			}
-			b, _ := json.Marshal(f)
-			x.add(Document{f.ID, "finding", scan.ApplianceID, scan.Tags, scan.ScannedAt, scan.ReceivedAt, b})
+		}
+		if kind == "" || kind == "finding" {
+			for _, f := range scan.Findings {
+				if status, ok := snapshot.Triage[f.ID]; ok {
+					f.Status = status
+				}
+				b, _ := json.Marshal(f)
+				x.add(Document{f.ID, "finding", scan.ApplianceID, scan.Tags, scan.ScannedAt, scan.ReceivedAt, b})
+			}
 		}
 	}
-	s.index = x
+	return x
+}
+
+// Published states and indexes are immutable. Build/search outside the data lock
+// so slow indexing cannot block authentication or telemetry ingestion.
+func (s *Store) searchIndex(kind string) *SearchIndex {
+	if kind != "" {
+		s.mu.RLock()
+		snapshot := s.data
+		s.mu.RUnlock()
+		return buildIndex(snapshot, kind)
+	}
+	s.indexMu.Lock()
+	defer s.indexMu.Unlock()
+	s.mu.RLock()
+	x, snapshot, revision := s.index, s.data, s.revision
+	s.mu.RUnlock()
+	if x != nil {
+		return x
+	}
+	x = buildIndex(snapshot, "")
+	s.mu.Lock()
+	if s.revision == revision {
+		s.index = x
+	}
+	s.mu.Unlock()
+	return x
 }
 
 type SearchResult struct {
@@ -132,6 +166,10 @@ type SearchResult struct {
 }
 
 func (s *Store) Search(q url.Values) (SearchResult, error) {
+	return s.search(q, 100)
+}
+
+func (s *Store) search(q url.Values, maxLimit int) (SearchResult, error) {
 	out := SearchResult{Limit: 25, Items: []Document{}, Facets: map[string]map[string]int{"kind": {}, "appliance": {}, "tag": {}}}
 	if len(q.Encode()) > 4096 {
 		return out, errors.New("query exceeds limit")
@@ -152,7 +190,7 @@ func (s *Store) Search(q url.Values) (SearchResult, error) {
 			*dst = n
 		}
 	}
-	if out.Offset < 0 || out.Offset > 1000000 || out.Limit < 1 || out.Limit > 100 {
+	if out.Offset < 0 || out.Offset > 1000000 || out.Limit < 1 || out.Limit > maxLimit {
 		return out, errors.New("pagination outside limits")
 	}
 	bounds := map[string]time.Time{}
@@ -180,12 +218,7 @@ func (s *Store) Search(q url.Values) (SearchResult, error) {
 			}
 		}
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.index == nil {
-		s.buildIndex()
-	}
-	x := s.index
+	x := s.searchIndex(q.Get("kind"))
 	var candidates map[string]bool
 	for _, filter := range filters {
 		set := x.postings[filter]
@@ -248,11 +281,33 @@ func retained(records []Document, now time.Time) []Document {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ObservedAt.Before(out[j].ObservedAt) })
 	if len(out) > 50000 {
-		out = out[len(out)-50000:]
+		// Reserve space for sparse calls and patch history so frequent process
+		// samples cannot evict them within minutes. Total storage stays bounded.
+		keep := map[string]bool{}
+		counts := map[string]int{}
+		for i := len(out) - 1; i >= 0; i-- {
+			d := out[i]
+			if (d.Kind == "agent.call" || d.Kind == "os.package.changed") && counts[d.Kind] < 1000 {
+				keep[d.ID] = true
+				counts[d.Kind]++
+			}
+		}
+		for i := len(out) - 1; i >= 0 && len(keep) < 50000; i-- {
+			keep[out[i].ID] = true
+		}
+		kept := out[:0]
+		for _, d := range out {
+			if keep[d.ID] {
+				kept = append(kept, d)
+			}
+		}
+		out = kept
 	}
 	return out
 }
 func (s *Store) Prune() error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	next := s.data
@@ -289,15 +344,12 @@ func (s *Store) commitFleet(next state) error {
 	if len(next.Appliances) > 1024 {
 		return errors.New("appliance capacity exceeded")
 	}
-	b, err := json.Marshal(next)
-	if err != nil {
-		return err
-	}
-	if err = s.write("state.json", b); err != nil {
+	if err := s.saveState(next); err != nil {
 		return err
 	}
 	s.data = next
 	s.index = nil
+	s.revision++
 	return nil
 }
 func (s *Store) Appliances() []Appliance {

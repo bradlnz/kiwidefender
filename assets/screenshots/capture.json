@@ -1,12 +1,40 @@
 {
-  "source_commit": "ec1bbf22bbf70d190916f6eb8cdaaabb5591f684",
-  "portal_source_commit": "a11357f7a4f6b1874d1ac2f12e0d811b9829d929",
-  "browser": "151.0.7922.34",
+  "source_commit": "5cbbfcf64f7ae1de66f9ec27fc5712f40ce711e6",
+  "source_dirty": true,
+  "portal_binary_sha256": "5773ae520508c39df140f42f3569db3cc50d95f6955cf91828b4750bc650c67a",
+  "ui_framework": "Vugu v0.5.1 / Go WebAssembly",
+  "ui_sources_sha256": {
+    "ui/app.go": "7a6d3043f78955c0d09131cedd89f91eb8482e71d82c75d404222ff6ba9e3269",
+    "ui/detail.vugu": "a20c6a9129b07b974ae4bafadce8d15671a492eea6384f0be4a4227433cf58c7",
+    "ui/details.go": "11e376591852b6bff45f2556925de1b696a78939a1d2d7f703e0a3e48d8bf878",
+    "ui/forms.go": "422498df1749265edc826c64d1e86461b55472bf660628c50742a11ccbe30e1a",
+    "ui/gauge.vugu": "9d170751e91a635b9c841f04bb7aa45e7fa1f0a60e0a42e30a537e13d60c29b3",
+    "ui/main_wasm.go": "82e329fd968dcd5381bafa9bde119b270512a5c981c6e6ced59210a808ebc0f1",
+    "ui/packages.vugu": "633ec31183e9d24d118a58f419545436730d9e7baf244be85624905c045eab58",
+    "ui/panel.vugu": "9ff4af1e02c1f4e023f3221941e193c706e0845d695b3bd1e7b1267dd3c1175a",
+    "ui/repositories.vugu": "55f61584cf493452d8c4d02716b2e8e40f9b49a6a8b9073064a6cf616995329a",
+    "ui/root.vugu": "f1a5de21f401360921336ff7862adaedbd7a0ed5607d385769a57eb317263f56",
+    "ui/screens.go": "44f85fd4e490084d4681edeafdab62159c4ae552d24a3fc7b2b5a8e7bd78cd37",
+    "ui/skeleton.vugu": "2cbb3292c14dfbcbe1adb4befdee66a9224fa731a6aabb8813ca27072f0f9dc5",
+    "ui/users.vugu": "aa2ad0db76a353f851a846313038958e76a640c64cbdc20af4754e915a921b68"
+  },
+  "captured_at": "2026-09-08T08:09:11Z",
+  "browser": "151.0.7922.173",
   "method": "Live loopback portal rendered by Chromium/Playwright; no UI restyling or mocked API responses",
-  "data": "Four synthetic DEMO advisories; empty runtime telemetry; one disabled synthetic provider credential",
+  "data": "Four synthetic DEMO advisories; two synthetic appliance inventories and repository updates; one synthetic linked repository; three synthetic processes, containers and calls; providers disabled",
   "provider_requests": 0,
   "browser_errors": [],
   "captures": [
+    {
+      "file": "portal-setup.png",
+      "view": "setup",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "sha256": "0f1cbdd8353d03f83dc15a8cf5dfc35fe2c4f39546547591e4aef7d09fc64167",
+      "bytes": 317390
+    },
     {
       "file": "portal-overview.png",
       "view": "overview",
@@ -14,8 +42,8 @@
         "width": 1440,
         "height": 1000
       },
-      "sha256": "6177f76b46b50c287cee84297802bb779427e4ad08a54488ced5074514945fed",
-      "bytes": 170012
+      "sha256": "2b2f1592c52e48d52a2b957315cdd8731a8bb3c00bd94336295da82e5e8b062f",
+      "bytes": 174911
     },
     {
       "file": "portal-findings.png",
@@ -24,18 +52,88 @@
         "width": 1440,
         "height": 1000
       },
-      "sha256": "2c81cbca9b43f4d1c9275128f5ad031dc88043f555d6c1a53349e5266796ef6c",
-      "bytes": 167632
+      "sha256": "f3eda4373cc9713e0f93becaa16ea462b7d3d54297fe28cd46d694c6ae135d0a",
+      "bytes": 185953
     },
     {
-      "file": "portal-ai-settings.png",
-      "view": "settings",
+      "file": "portal-fleet.png",
+      "view": "index",
       "viewport": {
         "width": 1440,
         "height": 1000
       },
-      "sha256": "543967e8f7b04ab1ea597e4bf6d28b828ee6845db8f3472c3d2bbd1ee8148131",
-      "bytes": 162632
+      "sha256": "7fcb66456f57f0d6f2de99b7a3015fc10bd79912c9493c3edee8b0c20ddf873b",
+      "bytes": 297117
+    },
+    {
+      "file": "portal-patches.png",
+      "view": "patches",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "sha256": "e2e36bc46ec023b4cd6b330642c44259ca4fa2242077470df7762fe977cbc1e6",
+      "bytes": 211836
+    },
+    {
+      "file": "portal-package-details.png",
+      "view": "patches",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "sha256": "1ed9624f14b41938190e9899028fc244134cecdd9902adb74381c2e54d620b49",
+      "bytes": 142653
+    },
+    {
+      "file": "portal-code.png",
+      "view": "code",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "sha256": "882c3c0c3446a8ebc5ea195c4d32f33d3764577099e31516f1866f2168ee1753",
+      "bytes": 182901
+    },
+    {
+      "file": "portal-processes.png",
+      "view": "processes",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "sha256": "10b08e899f104117a7f9ca4b5fcbf5e6db58388392c82bdfbaf894efab8efee5",
+      "bytes": 125267
+    },
+    {
+      "file": "portal-containers.png",
+      "view": "containers",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "sha256": "ff3144f2821207eb57163c7b199626f1673fa101972b0797679193f597bfa821",
+      "bytes": 127012
+    },
+    {
+      "file": "portal-container-details.png",
+      "view": "containers",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "sha256": "f5c3a581770e631974fbf89026fb00349f8ae2f2fd5a5b01d14deaddad8c218a",
+      "bytes": 154190
+    },
+    {
+      "file": "portal-calls.png",
+      "view": "calls",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "sha256": "3233a232d60047041a1c6432f89bd9ea2239c2c6c989beb585dd4bccc26b8af5",
+      "bytes": 123164
     },
     {
       "file": "portal-mobile.png",
@@ -44,8 +142,8 @@
         "width": 390,
         "height": 844
       },
-      "sha256": "6280fc6dd5338c49c7133bb9b5d1977c6d7d2490d520a346095518ade4ac7fa6",
-      "bytes": 140563
+      "sha256": "bf328c1acd38e1b51605801bab7fd603c22ef7b5708f74fb23801c9294e2019d",
+      "bytes": 126638
     }
   ]
 }

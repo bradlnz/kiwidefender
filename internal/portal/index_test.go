@@ -80,6 +80,13 @@ func TestRuntimeDedupValidationRetentionAndCredentialReload(t *testing.T) {
 	if result.Total != 2 {
 		t.Fatal("event dedup was not appliance-scoped", result)
 	}
+	telemetry := s.RuntimeTelemetry()
+	if !telemetry.SourceAvailable || len(telemetry.Processes) == 0 || telemetry.Processes[0].Name != "agent" {
+		t.Fatal("forwarded processes missing from runtime view", telemetry)
+	}
+	if _, err := s.Search(url.Values{"limit": {"101"}}); err == nil {
+		t.Fatal("public search pagination limit was bypassed")
+	}
 	malicious := bytes.Replace(b, []byte(`"name":"agent"`), []byte(`"name":"agent","command":"secret"`), 1)
 	if err := s.ApplyEvents(malicious, "edge-a"); err == nil {
 		t.Fatal("unexpected telemetry metadata accepted")

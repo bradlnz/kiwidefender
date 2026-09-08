@@ -31,6 +31,16 @@ def main():
                 ),
             )
             page.goto(h.origin)
+            # Actual WASM assets load under a policy that still blocks JS eval.
+            expect(page.locator("#login-form")).to_be_visible()
+            # CDP page.evaluate can bypass CSP. Execute a same-origin script normally.
+            page.route("**/csp-check.js", lambda route: route.fulfill(content_type="application/javascript", body="try { (0, eval)('1'); window.evalBlocked = false; } catch (e) { window.evalBlocked = e instanceof EvalError; }"), times=1)
+            page.evaluate("() => { const script = document.createElement('script'); script.src = '/csp-check.js'; document.head.append(script); }")
+            page.wait_for_function("window.evalBlocked !== undefined")
+            assert page.evaluate("window.evalBlocked")
+            response = page.request.get(h.origin + "/portal.wasm")
+            assert response.status == 200 and response.headers["content-type"] == "application/wasm"
+            assert response.body()[:4] == b"\0asm"
             page.locator("#admin-token").fill(h.admin)
             page.get_by_role("button", name="Unlock console").click()
             expect(
@@ -85,22 +95,17 @@ def main():
             page.get_by_role("button", name="Inspect", exact=True).click()
             expect(page.locator("#detail-content")).to_contain_text("test-edge")
             page.get_by_role("button", name="Close finding detail").click()
-            page.locator("[data-view=settings]").click()
-            page.locator("#openai-model").fill("test-model")
-            page.locator("#openai-key").fill("synthetic-browser-test-key-never-send")
-            page.get_by_role("button", name="Save settings").first.click()
-            expect(page.get_by_text("KEY SAVED", exact=True)).to_be_visible()
-            expect(page.locator("#openai-key")).to_have_value("")
-            assert page.evaluate(
-                "localStorage.length === 0 && sessionStorage.length === 0"
-            )
-            assert "synthetic-browser-test-key-never-send" not in page.content()
+            expect(page.locator('[data-view="settings"]')).to_have_count(0)
+            page.evaluate("location.hash = 'settings'")
+            expect(page.get_by_role("heading", name="Your security, in focus.")).to_be_visible()
+            assert page.evaluate("localStorage.length === 0 && sessionStorage.length === 0")
             # Two host scans expose both a known OS fix and an observed version change.
             host = fixture()
             host.update(
                 artifact="host:browser-test",
                 artifact_type="linux_host",
                 coverage="partial",
+                updates={"status": "available", "source": "synthetic checkupdates", "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "packages": [{"name": "linux", "manager": "pacman", "installed": "6.1", "available": "6.4"}]},
             )
             host["inventory"][0].update(
                 name="linux",
@@ -123,6 +128,7 @@ def main():
             host["inventory"][0].update(
                 version="6.2", target="/var/lib/pacman/local/linux-6.2/desc"
             )
+            host["updates"]["packages"][0]["installed"] = "6.2"
             host["findings"][0].update(
                 installed="6.2", target="/var/lib/pacman/local/linux-6.2/desc"
             )
@@ -140,6 +146,7 @@ def main():
             ).to_be_visible()
             expect(page.get_by_text("TEST-OS-001", exact=True)).to_be_visible()
             expect(page.get_by_text("6.3", exact=True)).to_be_visible()
+            expect(page.get_by_text("6.4", exact=True)).to_be_visible()
             expect(page.get_by_text("6.1", exact=True)).to_be_visible()
 
             # Synthetic detection verifies UI defaults without using a real account.
@@ -163,9 +170,6 @@ def main():
                 lambda response: response.url.endswith("/api/overview")
             ):
                 page.locator("#refresh").click()
-            page.locator("[data-view=settings]").click()
-            expect(page.get_by_text("LOGIN DETECTED", exact=True)).to_be_visible()
-            expect(page.locator("#codex-key")).to_have_count(0)
             page.locator("[data-view=patches]").click()
             page.get_by_role("button", name="Review →", exact=True).click()
             expect(page.get_by_label("AI provider", exact=True)).to_have_value("codex")
@@ -181,9 +185,6 @@ def main():
                 dest = Path(screenshots)
                 dest.mkdir(parents=True, exist_ok=True)
                 page.screenshot(path=str(dest / "portal-overview.png"), full_page=True)
-                page.locator("[data-view=settings]").click()
-                expect(page.locator("#openai-model")).to_be_visible()
-                page.screenshot(path=str(dest / "portal-settings.png"), full_page=True)
             page.set_viewport_size({"width": 390, "height": 844})
             page.locator("[data-view=index]").click()
             expect(
@@ -206,7 +207,7 @@ def main():
             assert not errors, errors
             browser.close()
             print(
-                "PASS: desktop/mobile navigation, login/logout, appliance ingestion, tagged search, XSS-safe rendering, triage, write-only keys"
+                "PASS: desktop/mobile navigation, login/logout, appliance ingestion, tagged search, XSS-safe rendering, triage, removed settings route"
             )
     finally:
         h.close()

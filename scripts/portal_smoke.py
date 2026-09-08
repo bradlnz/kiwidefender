@@ -2,6 +2,7 @@
 """Live, offline portal integration test. All keys/reports are synthetic fixtures."""
 
 import http.client
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -68,6 +69,7 @@ class PortalHarness:
             f"--state-dir={self.root / 'state'}",
             f"--events-dir={self.events}",
             f"--admin-token-file={self.secrets / 'admin'}",
+            "--auth-mode=token",
             f"--master-key-file={self.secrets / 'master'}",
             "--ingest-listen=127.0.0.1:0",
             f"--appliance-tokens-file={appliance_path}",
@@ -196,6 +198,35 @@ def fixture():
             }
         ],
     }
+
+
+def runtime_fixture():
+    """Labelled synthetic metadata for browser tests/documentation, never host data."""
+    now = datetime.now(timezone.utc)
+    events = []
+    for i in range(1, 4):
+        identity = {"boot_id": "demo-boot", "pid_namespace": "demo-namespace", "pid": 100 + i, "start_ticks": i * 1000}
+        records = {
+            "process.sample": {"key": f"demo-process-{i}", "identity": identity, "pid": 100 + i,
+                               "ppid": 1, "name": f"demo-worker-{i}", "state": "S", "uid": 1000,
+                               "threads": i + 1, "cpu_ticks": i * 1234, "cpu_percent": i * 17.5,
+                               "rss_bytes": i * 64 * 1024 * 1024, "virtual_bytes": 512 * 1024 * 1024,
+                               "read_bytes": i * 1024, "write_bytes": i * 512, "container_id": str(i) * 64},
+            "docker.sample": {"container_id": str(i) * 64, "name": f"demo-container-{i}",
+                              "image": "demo/workload:documentation", "state": "running", "stats_available": True,
+                              "memory_bytes": i * 64 * 1024 * 1024, "memory_limit_bytes": 256 * 1024 * 1024,
+                              "cpu_usage_ns": i * 1000000, "system_cpu_usage_ns": 1000000000, "online_cpus": 4,
+                              "pids": i * 3, "rx_bytes": i * 4096, "tx_bytes": i * 2048},
+            "agent.call": {"trace_id": str(i) * 32, "span_id": str(i) * 16, "operation": "execute_tool",
+                           "agent": "demo-agent", "tool": f"demo.tool-{i}", "status": "error" if i == 3 else "ok",
+                           "started_at": (now - timedelta(milliseconds=i * 400)).isoformat(), "ended_at": now.isoformat(),
+                           "duration_ns": i * 400000000, "process": identity, "call_key": f"demo-call-{i}",
+                           "correlation": "unmatched_self_reported_identity"},
+        }
+        for kind, data in records.items():
+            events.append({"schema_version": 1, "id": f"demo-{kind}-{i}", "boot_id": "demo-boot",
+                           "observed_at": now.isoformat(), "kind": kind, "data": data})
+    return {"format": "kiwidefender.events/v1", "tags": {"environment": "demo"}, "events": events}
 
 
 def main():

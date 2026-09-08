@@ -1,5 +1,7 @@
 # KiwiDefender for Ruby and Rails — private preview
 
+Licensed under [Apache-2.0](LICENSE). Registry publication remains disabled during private validation.
+
 Cooperative, local request/job/tool admission and a fixed-command Linux runner.
 This SDK uses the same version-1 policy and fixtures as Go/Node. It is **not** a
 WAF, payload scanner, authentication provider, global process hook or OS sandbox.

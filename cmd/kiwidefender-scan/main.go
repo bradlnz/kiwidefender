@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -49,10 +50,39 @@ func run() error {
 	interval := flag.Duration("interval", time.Hour, "automatic scan interval")
 	once := flag.Bool("once", false, "scan once and exit")
 	showVersion := flag.Bool("version", false, "print version")
+	var repositories []string
+	flag.Func("repo-dir", "linked local repository directory (repeatable; read-only scan)", func(path string) error {
+		absolute, err := filepath.Abs(path)
+		if err != nil || path == "" || len(absolute) > 512 || len(repositories) >= 32 {
+			return errors.New("use up to 32 repository paths, each at most 512 bytes")
+		}
+		for _, previous := range repositories {
+			if previous == absolute {
+				return errors.New("duplicate repository link")
+			}
+		}
+		repositories = append(repositories, absolute)
+		return nil
+	})
+	kubernetesReport := flag.String("kubernetes-report", "", "full Trivy Kubernetes JSON report to deliver (requires --once and --cluster-id)")
+	clusterID := flag.String("cluster-id", "", "stable Kubernetes cluster identity")
+	repositoryReport := flag.String("repository-report", "", "scan one repository and emit a JSON report to stdout; no delivery")
 	flag.Parse()
+	if *kubernetesReport != "" && (!*once || *clusterID == "") {
+		return errors.New("kubernetes-report requires once and cluster-id")
+	}
 	if *showVersion {
 		fmt.Println(version)
 		return nil
+	}
+	if *repositoryReport != "" {
+		path, err := filepath.Abs(*repositoryReport)
+		if err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		return scanRepositories(ctx, []string{path}, func(report scanner.Report) error { return json.NewEncoder(os.Stdout).Encode(report) })
 	}
 	if runtime.GOOS != "linux" {
 		return errors.New("host and container scanning requires Linux")
@@ -91,7 +121,8 @@ func run() error {
 		}
 		tlsConfig.RootCAs = roots
 	}
-	client := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{Proxy: nil, TLSClientConfig: tlsConfig}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	// Allow the index to commit a bounded batch before retrying its durable spool.
+	client := &http.Client{Timeout: 90 * time.Second, Transport: &http.Transport{Proxy: nil, TLSClientConfig: tlsConfig}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	defer client.CloseIdleConnections()
 	delivery, err := appliance.Open(*spoolDir, *indexURL, *tokenFile, client)
 	if err != nil {
@@ -100,7 +131,17 @@ func run() error {
 	defer delivery.Close()
 	var artifacts []string
 	emit := func(report scanner.Report) error {
-		report.Tags = labels
+		merged := map[string]string{}
+		for key, value := range labels {
+			merged[key] = value
+		}
+		for key, value := range report.Tags {
+			merged[key] = value
+		}
+		if len(merged) > 32 {
+			return errors.New("combined scan tags exceed 32")
+		}
+		report.Tags = merged
 		if err := delivery.Enqueue("/v1/scans", report); err != nil {
 			return err
 		}
@@ -111,7 +152,28 @@ func run() error {
 		artifacts = nil
 		cycle, cancel := context.WithTimeout(ctx, 10*time.Minute)
 		defer cancel()
-		err := scanAll(cycle, *root, *goDir, *dockerSocket, emit)
+		err := errors.Join(scanAll(cycle, *root, *goDir, *dockerSocket, emit), scanRepositories(cycle, repositories, emit))
+		if *kubernetesReport != "" {
+			input, openErr := localio.OpenPrivate(*kubernetesReport, os.O_RDONLY)
+			if openErr != nil {
+				return openErr
+			}
+			info, statErr := input.Stat()
+			if statErr != nil {
+				input.Close()
+				return statErr
+			}
+			reports, parseErr := scanner.Kubernetes(input, *clusterID, info.ModTime().UTC(), version)
+			input.Close()
+			if parseErr != nil {
+				return parseErr
+			}
+			for _, report := range reports {
+				if emitErr := emit(report); emitErr != nil {
+					return emitErr
+				}
+			}
+		}
 		if err != nil {
 			return err
 		}
@@ -199,6 +261,7 @@ func scanAll(ctx context.Context, root, goDir, dockerSocket string, emit func(sc
 		} else {
 			hostname, _ := os.Hostname()
 			report := scanner.Assess(ctx, client, "host:"+hostname, "linux_host", "", version, packages, warnings)
+			report.Updates = scanner.HostUpdates(ctx, root, packages)
 			err = emit(report)
 			if err != nil {
 				failures = append(failures, fmt.Errorf("host %s scan: %w", ecosystem, err))
@@ -336,4 +399,27 @@ func validIndexURL(value string) error {
 		return nil
 	}
 	return errors.New("index-url must use HTTPS (HTTP is allowed only for a literal loopback address)")
+}
+
+func scanRepositories(ctx context.Context, paths []string, emit func(scanner.Report) error) error {
+	client := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{Proxy: nil, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	defer client.CloseIdleConnections()
+	var failures []error
+	for _, path := range paths {
+		packages, audits, warnings, err := scanner.Repository(ctx, path)
+		if err != nil {
+			failures = append(failures, fmt.Errorf("repository %s: %w", path, err))
+			continue
+		}
+		report := scanner.Assess(ctx, client, path, "repository", "", version, packages, warnings)
+		report.Findings = append(report.Findings, audits...)
+		if len(report.Findings) > 5000 {
+			failures = append(failures, errors.New("repository findings exceed ingestion limit"))
+			continue
+		}
+		if err := emit(report); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	return errors.Join(failures...)
 }

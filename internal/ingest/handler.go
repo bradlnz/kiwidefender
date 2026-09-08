@@ -123,14 +123,26 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "busy", 503)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 256*1024)
+	otlp := r.URL.Path == "/v1/logs"
+	bodyLimit := int64(256 * 1024)
+	if otlp {
+		bodyLimit = 1 << 20
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, bodyLimit)
 	defer r.Body.Close()
 	var batch struct {
 		Calls []model.Call `json:"calls"`
 	}
 	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&batch); err != nil {
+	count := 0
+	if otlp {
+		batch.Calls, count, err = otlpCalls(dec)
+	} else {
+		dec.DisallowUnknownFields()
+		err = dec.Decode(&batch)
+		count = len(batch.Calls)
+	}
+	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
 			http.Error(w, "request too large", 413)
@@ -143,7 +155,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "trailing JSON data", 400)
 		return
 	}
-	if len(batch.Calls) < 1 || len(batch.Calls) > 64 {
+	if !otlp && (len(batch.Calls) < 1 || len(batch.Calls) > 64) {
 		http.Error(w, "batch must contain 1..64 calls", 400)
 		return
 	}
@@ -163,9 +175,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		events = append(events, h.queue.Event("agent.call", record))
 	}
-	if !h.allow(len(events)) {
+	if !h.allow(max(count, 1)) {
 		w.Header().Set("Retry-After", "1")
 		http.Error(w, "call rate limit exceeded; no calls admitted", http.StatusTooManyRequests)
+		return
+	}
+	if otlp && len(events) == 0 {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, "{}")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
@@ -184,6 +201,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	h.persisted.Add(uint64(len(events)))
 	w.Header().Set("Content-Type", "application/json")
+	if otlp {
+		io.WriteString(w, "{}")
+		return
+	}
 	w.WriteHeader(http.StatusAccepted)
 	json.NewEncoder(w).Encode(map[string]any{"accepted": len(events), "durability": "local_fsync"})
 }

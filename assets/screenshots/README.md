@@ -1,58 +1,37 @@
 # Portal screenshots
 
-These PNGs are unmodified full-page browser captures of the running
-KiwiDefender portal, not generated mockups or screenshots of a static recreation.
-They were captured on 6 September 2026 in a disposable GitHub Actions workspace.
+These twelve PNGs are unmodified Chromium/Playwright captures of the running Vugu WebAssembly portal,
+captured locally on 8 September 2026 using disposable state and credentials.
+No UI styles or API responses were mocked. They show first-administrator setup,
+overview, findings, two-appliance fleet inventory, OS updates, resource/latency charts, container details with a memory gauge, and the mobile layout.
 
-## Evidence and scope
+The four `DEMO-ADVISORY` entries, two `demo-edge` appliances, their package inventory
+and available updates are deliberately synthetic documentation fixtures. They are
+not scanner assessments of real hosts. Three synthetic processes, containers and calls illustrate resource charts and
+latency/outcome panels. These are metadata fixtures, not real measured workloads. Providers are disabled; no real key or provider request is used.
+The separate `make docker-fleet-test` validates real containerized processes.
 
-[Capture run 34018731035](https://github.com/bradlnz/kiwidefender/actions/runs/34018731035)
-launched the actual portal, signed in, imported a synthetic report, changed one
-finding to investigating, and saved a disabled synthetic provider credential
-before capturing the views. The preview process was stopped and its temporary
-credentials/state were removed after the capture.
-
-The four `DEMO-ADVISORY` records are deliberately fabricated documentation fixtures,
-not real CVEs, scanner output from a real image, or findings from customer systems.
-Runtime telemetry is empty. Provider settings show one disabled example key; the
-replacement field is empty and no real credentials or provider requests were used.
-No page styles, API responses, or application counts were mocked for the screenshots.
-
-The source revision, Chromium version, viewport sizes and SHA-256 digests are in
-[capture.json](capture.json). The portal application code is from
-`a11357f7a4f6b1874d1ac2f12e0d811b9829d929`; capture commit
-`ec1bbf22bbf70d190916f6eb8cdaaabb5591f684` adds only capture tooling.
-The portal implementation was subsequently merged into `main` through
-[PR #3](https://github.com/bradlnz/kiwidefender/pull/3). These images document the
-interface; they are not evidence of a production deployment or security assessment.
-
-| File | Browser viewport | Full-page PNG |
-| --- | --- | --- |
-| `portal-overview.png` | 1440 × 1000 | 1440 × 1260 |
-| `portal-findings.png` | 1440 × 1000 | 1440 × 1184 |
-| `portal-ai-settings.png` | 1440 × 1000 | 1440 × 1094 |
-| `portal-mobile.png` | 390 × 844 | 390 × 2123 |
-
-Table and navigation regions retain the application's normal scrolling behaviour.
-The capture checks document-level mobile overflow, login/logout, empty saved-key
-inputs, absence of browser-stored credentials, and absence of browser errors and
-non-local browser requests. It does not certify workload security or fleet readiness.
+[capture.json](capture.json) records capture time, base commit, dirty working-tree
+status, exact portal binary SHA-256, Chromium version, viewports and image hashes.
+The base commit alone does not identify this uncommitted implementation. These
+images document behavior and are not production-readiness evidence.
 
 ## Reproduce
 
-On `main`, use the project Go toolchain and install Playwright as described in
-[docs/portal.md](../../docs/portal.md). From the repository root:
+From the checkout with the project Go toolchain and Playwright installed as in
+[the portal guide](../../docs/portal.md):
 
 ```sh
 make portal
-python3 -m venv /tmp/kdf-readme-browser
-/tmp/kdf-readme-browser/bin/pip install playwright==1.62.0
-/tmp/kdf-readme-browser/bin/python -m playwright install --with-deps chromium
 PORTAL_SCREENSHOTS=test-results/readme \
-  /tmp/kdf-readme-browser/bin/python scripts/portal_screenshots.py bin/kiwidefender-portal
+  python3 scripts/portal_screenshots.py bin/kiwidefender-portal
 ```
 
-The harness provisions temporary local secrets; never substitute production state
-or keys. It does not start the host collector, access Docker, run scans, enable AI,
-or test provider access. Timestamps and browser/font updates can alter pixel hashes
-on later captures. Review each image before replacing the checked-in originals.
+Set `CHROMIUM_PATH` to an installed Chromium executable if needed. Review all
+images before copying them into this directory. The script checks onboarding,
+login/logout, mobile document overflow, empty secret inputs, no browser-stored
+credentials, no browser errors and no outbound browser requests. It removes its
+private temporary workspace after capture. The optional manual CI workflow stores
+artifacts only; it does not write Git blobs, update branches or publish anything.
+
+Code scans and package details use labelled synthetic records, alongside the runtime and appliance fixtures. The AI settings page is removed.

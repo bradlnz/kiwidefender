@@ -10,10 +10,12 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import signal
+import time
 import sys
 
 from playwright.sync_api import expect, sync_playwright
-from portal_smoke import PortalHarness
+from portal_smoke import PortalHarness, runtime_fixture
 
 
 def demo_report():
@@ -52,10 +54,36 @@ def main():
     dest = Path(os.environ.get("PORTAL_SCREENSHOTS", "test-results/readme"))
     dest.mkdir(parents=True, exist_ok=True)
     harness = PortalHarness(binary)
-    demo_key = "synthetic-readme-key-not-valid-never-send"
+    harness.stop()
+    harness.command = [arg for arg in harness.command if not arg.startswith(("--admin-token-file=", "--auth-mode="))]
+    repo_root = harness.root / "repositories"
+    (repo_root / "demo-repository" / ".git").mkdir(parents=True)
+    harness.command.append(f"--repositories-root={repo_root}")
+    harness.start()
+    second_token = "synthetic-second-appliance-token-" + "b" * 32
+    (harness.secrets / "appliances.json").write_text(json.dumps({"demo-edge-a": harness.appliance, "demo-edge-b": second_token}))
+    harness.process.send_signal(signal.SIGHUP)
+    time.sleep(0.2)
+    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     external_requests, browser_errors, captures = [], [], []
     try:
-        assert harness.ingest(demo_report())[0] == 200
+        report = demo_report()
+        report["scanned_at"] = now
+        assert harness.ingest(report)[0] == 200
+        for node, token in (("demo-edge-a", harness.appliance), ("demo-edge-b", second_token)):
+            host = dict(format="kiwidefender.scan/v1", artifact="host:" + node,
+                        artifact_type="linux_host", scanned_at=now, source="kiwidefender_osv",
+                        scanner_version="documentation-fixture", coverage="partial", warnings=["Synthetic documentation inventory; not a host assessment"],
+                        tags={"environment": "demo", "region": "brisbane"}, packages=1, findings=[],
+                        inventory=[dict(name="demo-kernel", version="6.1", manager="pacman", architecture="x86_64", target="/demo/package-db")],
+                        updates=dict(status="available", source="synthetic repository fixture", checked_at=now,
+                                     packages=[dict(name="demo-kernel", manager="pacman", installed="6.1", available="6.2")]))
+            assert harness.ingest(host, token=token)[0] == 200
+            assert harness.ingest(dict(format="kiwidefender.heartbeat/v1", at=now, complete=False,
+                                       tags=host["tags"]), "/v1/heartbeat", token)[0] == 200
+        repo = dict(format="kiwidefender.scan/v1", artifact="/demo/repos/sample-service", artifact_type="repository", scanned_at=now, source="kiwidefender_osv", scanner_version="documentation-fixture", coverage="partial", warnings=["Synthetic repository documentation fixture; not an assessment of real code"], packages=1, inventory=[dict(name="demo-library",version="1.0",manager="npm",ecosystem="npm",target="package-lock.json")], findings=[])
+        assert harness.ingest(repo)[0] == 200
+        assert harness.ingest(runtime_fixture(), "/v1/events")[0] == 200
         with sync_playwright() as pw:
             browser = pw.chromium.launch(
                 executable_path=os.environ.get("CHROMIUM_PATH"), headless=True)
@@ -75,8 +103,15 @@ def main():
             page = context.new_page()
             page.on("pageerror", lambda error: browser_errors.append(str(error)))
             page.goto(harness.origin)
-            page.locator("#admin-token").fill(harness.admin)
-            page.get_by_role("button", name="Unlock console").click()
+            expect(page.get_by_role("heading", name="Set up your administrator.")).to_be_visible()
+            setup_image = dest / "portal-setup.png"
+            page.screenshot(path=str(setup_image), full_page=True, animations="disabled")
+            captures.append({"file": setup_image.name, "view": "setup", "viewport": page.viewport_size,
+                             "sha256": hashlib.sha256(setup_image.read_bytes()).hexdigest(), "bytes": setup_image.stat().st_size})
+            page.locator("#username").fill("demo-admin")
+            page.locator("#admin-token").fill("synthetic-readme-password")
+            page.locator("#confirm-password").fill("synthetic-readme-password")
+            page.get_by_role("button", name="Create administrator", exact=True).click()
             expect(page.get_by_role("heading", name="Your security, in focus.")).to_be_visible()
             page.locator("[data-view=findings]").click()
             expect(page.get_by_text("DEMO-ADVISORY-001", exact=True)).to_be_visible()
@@ -86,36 +121,32 @@ def main():
             page.get_by_label("Finding triage status").select_option("investigating")
             page.get_by_role("button", name="Save status").click()
             expect(page.locator("#detail")).not_to_be_visible()
-            page.locator("[data-view=settings]").click()
-            page.locator("#openai-model").fill("demo-model-not-connected")
-            page.locator("#openai-key").fill(demo_key)
-            page.get_by_role("button", name="Save settings").first.click()
-            expect(page.get_by_text("KEY SAVED", exact=True)).to_be_visible()
-            expect(page.locator("#openai-key")).to_have_value("")
-            # Verify that saving did not enable outbound AI operations.
-            harness.login()
+            status, body, headers = harness.request("POST", "/api/login", {"username": "demo-admin", "password": "synthetic-readme-password"}, auth=False)
+            assert status == 200
+            harness.cookie = headers["Set-Cookie"].split(";", 1)[0]
+            harness.csrf = json.loads(body)["csrf"]
             status, body, _ = harness.request("GET", "/api/overview")
             state = json.loads(body)
             assert status == 200 and all(not p["enabled"] for p in state["providers"])
             assert len(state["findings"]) == 4
-            assert state["telemetry"]["processes"] == []
-            assert state["telemetry"]["containers"] == []
-            assert state["telemetry"]["calls"] == []
+            assert len(state["telemetry"]["processes"]) == 3
+            assert len(state["telemetry"]["containers"]) == 3
+            assert len(state["telemetry"]["calls"]) == 3
 
-            def capture(name, section, heading):
-                page.locator(f"[data-view={section}]").click()
+            def capture(name, section, heading, detail=False):
+                if not detail:
+                    page.locator(f"[data-view={section}]").click()
                 expect(page.get_by_role("heading", name=heading, exact=True)).to_be_visible()
                 expect(page.locator(f"[data-view={section}]")).to_have_attribute("aria-current", "page")
                 expect(page.locator("#toast")).not_to_be_visible(timeout=10000)
+                expect(page.locator("#content .skeleton")).to_have_count(0)
                 page.evaluate("document.fonts.ready")
                 assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
                 assert page.evaluate("localStorage.length === 0 && sessionStorage.length === 0")
-                assert demo_key not in page.content() and harness.admin not in page.content()
+                assert harness.admin not in page.content()
                 assert page.locator("#admin-token").input_value() == ""
-                if section == "settings":
-                    assert page.locator("#openai-key").input_value() == ""
                 output = dest / name
-                page.screenshot(path=str(output), full_page=True, animations="disabled")
+                page.screenshot(path=str(output), full_page=not detail, animations="disabled")
                 captures.append({
                     "file": name, "view": section, "viewport": page.viewport_size,
                     "sha256": hashlib.sha256(output.read_bytes()).hexdigest(),
@@ -123,7 +154,19 @@ def main():
 
             capture("portal-overview.png", "overview", "Your security, in focus.")
             capture("portal-findings.png", "findings", "Evidence before assumptions.")
-            capture("portal-ai-settings.png", "settings", "AI assistance. Your rules.")
+            capture("portal-fleet.png", "index", "Search your fleet.")
+            capture("portal-patches.png", "patches", "Track OS security patches.")
+            page.get_by_role("button", name="Inspect package", exact=True).first.click()
+            expect(page.locator("#detail-content .skeleton")).to_have_count(0)
+            capture("portal-package-details.png", "patches", "demo-kernel", detail=True)
+            page.locator("#close-detail").click()
+            capture("portal-code.png", "code", "Inspect local repositories.")
+            capture("portal-processes.png", "processes", "Processes")
+            capture("portal-containers.png", "containers", "Containers")
+            page.locator(".chart-bar").first.click()
+            capture("portal-container-details.png", "containers", "Container details", detail=True)
+            page.locator("#close-detail").click()
+            capture("portal-calls.png", "calls", "Agent calls")
             page.set_viewport_size({"width": 390, "height": 844})
             capture("portal-mobile.png", "overview", "Your security, in focus.")
             page.get_by_role("button", name="Sign out").click()
@@ -133,16 +176,20 @@ def main():
             revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
             evidence = {
                 "source_commit": revision,
-                "portal_source_commit": "a11357f7a4f6b1874d1ac2f12e0d811b9829d929",
+                "source_dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], text=True).strip()),
+                "portal_binary_sha256": hashlib.sha256(Path(binary).read_bytes()).hexdigest(),
+                "ui_framework": "Vugu v0.5.1 / Go WebAssembly",
+                "ui_sources_sha256": {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(Path("ui").glob("*")) if p.suffix in (".vugu", ".go") and not p.name.endswith("_gen.go")},
+                "captured_at": now,
                 "browser": browser.version,
                 "method": "Live loopback portal rendered by Chromium/Playwright; no UI restyling or mocked API responses",
-                "data": "Four synthetic DEMO advisories; empty runtime telemetry; one disabled synthetic provider credential",
+                "data": "Four synthetic DEMO advisories; two synthetic appliance inventories and repository updates; one synthetic linked repository; three synthetic processes, containers and calls; providers disabled",
                 "provider_requests": 0,
                 "browser_errors": browser_errors,
                 "captures": captures}
             (dest / "capture.json").write_text(json.dumps(evidence, indent=2) + "\n")
             browser.close()
-            print("PASS: four live portal screenshots; labelled synthetic findings; no exposed keys, browser errors or outbound browser requests")
+            print("PASS: twelve live portal screenshots; labelled synthetic findings; no exposed keys, browser errors or outbound browser requests")
     finally:
         harness.close()
 

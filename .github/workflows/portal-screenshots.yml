@@ -1,10 +1,6 @@
 name: Capture README portal screenshots
 on:
-  push:
-    branches: [docs/portal-screenshot-capture]
-    paths:
-      - scripts/portal_screenshots.py
-      - .github/workflows/portal-screenshots.yml
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -12,8 +8,6 @@ jobs:
     if: github.repository == 'bradlnz/kiwidefender'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -33,32 +27,6 @@ jobs:
           /tmp/readme-browser/bin/python scripts/portal_screenshots.py bin/kiwidefender-portal
         env:
           PORTAL_SCREENSHOTS: test-results/readme
-      - name: Store reviewed screenshot candidates as Git blobs (no branch update)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 - <<'PY'
-          import base64, hashlib, json, os, pathlib, urllib.request
-          root = pathlib.Path('test-results/readme')
-          expected = ['portal-overview.png', 'portal-findings.png', 'portal-ai-settings.png', 'portal-mobile.png', 'capture.json']
-          entries = []
-          for name in expected:
-              content = (root / name).read_bytes()
-              request = urllib.request.Request(
-                  'https://api.github.com/repos/bradlnz/kiwidefender/git/blobs',
-                  data=json.dumps({'content': base64.b64encode(content).decode(), 'encoding': 'base64'}).encode(),
-                  headers={'Authorization': 'Bearer ' + os.environ['GH_TOKEN'],
-                           'Accept': 'application/vnd.github+json',
-                           'Content-Type': 'application/json',
-                           'X-GitHub-Api-Version': '2022-11-28'}, method='POST')
-              with urllib.request.urlopen(request, timeout=30) as response:
-                  result = json.load(response)
-              expected_sha = hashlib.sha1(b'blob ' + str(len(content)).encode() + b'\0' + content).hexdigest()
-              assert result['sha'] == expected_sha
-              entries.append({'path': 'assets/screenshots/' + name, 'mode': '100644', 'type': 'blob', 'sha': result['sha']})
-          (root / 'git-blobs.json').write_text(json.dumps(entries, indent=2) + '\n')
-          print('SCREENSHOT_GIT_BLOBS=' + json.dumps(entries))
-          PY
       - name: Screenshot evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

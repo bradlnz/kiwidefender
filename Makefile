@@ -11,7 +11,7 @@ scanner:
 	mkdir -p bin
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/kiwidefender-scan ./cmd/kiwidefender-scan
 
-test:
+test: portal-ui
 	$(GO) test -race -count=1 -coverprofile=coverage.out ./...
 	$(GO) vet ./...
 
@@ -34,7 +34,7 @@ fuzz:
 	$(GO) test ./pkg/protection -run '^$$' -fuzz '^FuzzPolicyJSON$$' -fuzztime=5s -parallel=2
 	$(GO) test ./pkg/inspection -run '^$$' -fuzz '^FuzzInspectionNeverPanics$$' -fuzztime=5s -parallel=2
 
-smoke-race:
+smoke-race: portal-ui
 	mkdir -p bin
 	CGO_ENABLED=1 $(GO) build -race -o bin/kiwidefender-race ./cmd/kiwidefender
 	python3 scripts/smoke.py bin/kiwidefender-race
@@ -55,15 +55,19 @@ fleet-test: build portal
 release:
 	python3 scripts/package.py
 
-portal:
+portal: portal-ui
 	mkdir -p bin
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/kiwidefender-portal ./cmd/kiwidefender-portal
 
 portal-test: portal
 	python3 scripts/portal_smoke.py bin/kiwidefender-portal
+	python3 scripts/setup_codex_telemetry_test.py
+	python3 scripts/setup_ai_test.py
 
 portal-browser: portal
 	python3 scripts/portal_browser.py bin/kiwidefender-portal
+	python3 scripts/auth_browser.py bin/kiwidefender-portal
+	python3 scripts/runtime_browser.py bin/kiwidefender-portal
 
 node-test:
 	node --test sdks/node/test.mjs sdks/node/*.test.mjs
@@ -78,3 +82,11 @@ rails-test:
 .PHONY: node-package
 node-package:
 	node scripts/npm_package_smoke.mjs
+
+.PHONY: docker-fleet-test
+docker-fleet-test: build portal
+	python3 scripts/docker_fleet_smoke.py
+
+.PHONY: portal-ui
+portal-ui:
+	GO=$(GO) python3 scripts/build_portal_ui.py

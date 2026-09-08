@@ -28,6 +28,8 @@ var webFiles embed.FS
 type session struct {
 	csrf    string
 	expires time.Time
+	user    User
+	version uint64
 }
 type rate struct {
 	mu    sync.Mutex
@@ -51,10 +53,13 @@ func (r *rate) allow(limit int, window time.Duration) bool {
 
 type Server struct {
 	store                        *Store
+	repositories                 *RepositoryBrowser
+	MCPResource                  string
 	events                       *Events
 	ai                           *AI
 	origin, host                 string
 	secure                       bool
+	authMode                     string
 	token                        [32]byte
 	mu                           sync.Mutex
 	sessions                     map[[32]byte]session
@@ -63,6 +68,10 @@ type Server struct {
 }
 
 func NewServer(store *Store, events *Events, token, origin string) (*Server, error) {
+	return NewServerWithAuth(store, events, token, origin, "token")
+}
+
+func NewServerWithAuth(store *Store, events *Events, token, origin, mode string) (*Server, error) {
 	u, err := url.Parse(origin)
 	if err != nil || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return nil, errors.New("invalid portal origin")
@@ -71,12 +80,23 @@ func NewServer(store *Store, events *Events, token, origin string) (*Server, err
 	if ip == nil || !ip.IsLoopback() || u.Port() == "" {
 		return nil, errors.New("portal origin must be a literal loopback IP and port")
 	}
-	if !localio.ValidToken(token) {
+	if mode != "local" && mode != "users" && mode != "token" {
+		return nil, errors.New("auth-mode must be local, users or token")
+	}
+	if mode == "token" && !localio.ValidToken(token) {
 		return nil, errors.New("invalid portal administrator token")
 	}
-	return &Server{store: store, events: events, ai: NewAI(), origin: origin, host: u.Host, secure: u.Scheme == "https", token: sha256.Sum256([]byte(token)), sessions: map[[32]byte]session{}, aiSlots: make(chan struct{}, 2), requestSlots: make(chan struct{}, 16)}, nil
+	return &Server{store: store, events: events, ai: NewAI(), origin: origin, host: u.Host, secure: u.Scheme == "https", authMode: mode, token: sha256.Sum256([]byte(token)), sessions: map[[32]byte]session{}, aiSlots: make(chan struct{}, 2), requestSlots: make(chan struct{}, 16)}, nil
 }
-func (s *Server) Close() { s.ai.Close() }
+func (s *Server) setupRequired() bool {
+	return s.authMode != "token" && len(s.store.Users()) == 0
+}
+func (s *Server) Close() {
+	s.ai.Close()
+	if s.repositories != nil {
+		s.repositories.Close()
+	}
+}
 func randomToken() (string, error) {
 	var b [32]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -122,7 +142,7 @@ func (s *Server) Handler() http.Handler {
 	static := http.FileServer(http.FS(webRoot))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
@@ -139,6 +159,13 @@ func (s *Server) Handler() http.Handler {
 			problem(w, 403, "cross-site access denied")
 			return
 		}
+		if s.authMode == "local" {
+			peer, _, err := net.SplitHostPort(r.RemoteAddr)
+			if err != nil || !net.ParseIP(peer).IsLoopback() {
+				problem(w, 403, "local mode requires a loopback connection")
+				return
+			}
+		}
 		if !strings.HasPrefix(r.URL.Path, "/api/") {
 			if r.Method != "GET" && r.Method != "HEAD" {
 				problem(w, 405, "method not allowed")
@@ -150,7 +177,19 @@ func (s *Server) Handler() http.Handler {
 				if r.Method != "HEAD" {
 					_, _ = w.Write(assets.Logo)
 				}
-			case "/", "/app.js", "/search.js", "/app.css":
+			case "/portal.wasm":
+				w.Header().Set("Content-Type", "application/wasm")
+				w.Header().Set("Vary", "Accept-Encoding")
+				for _, encoding := range strings.Split(r.Header.Get("Accept-Encoding"), ",") {
+					if strings.TrimSpace(encoding) == "gzip" {
+						w.Header().Set("Content-Encoding", "gzip")
+						r = r.Clone(r.Context())
+						r.URL.Path = "/portal.wasm.gz"
+						break
+					}
+				}
+				static.ServeHTTP(w, r)
+			case "/", "/app.js", "/app.css", "/wasm_exec.js", "/vugu-renderer.js":
 				static.ServeHTTP(w, r)
 			default:
 				http.NotFound(w, r)
@@ -170,7 +209,39 @@ func (s *Server) Handler() http.Handler {
 				return
 			}
 		}
+		if r.URL.Path == "/api/auth" && r.Method == "GET" {
+			jsonResponse(w, 200, map[string]any{"mode": s.authMode, "setup_required": s.setupRequired()})
+			return
+		}
+		if r.URL.Path == "/api/setup" && r.Method == "POST" {
+			peer, _, err := net.SplitHostPort(r.RemoteAddr)
+			if err != nil || !net.ParseIP(peer).IsLoopback() || s.authMode == "token" {
+				problem(w, 403, "initial setup requires a local connection in local or users mode")
+				return
+			}
+			if !s.writeRate.allow(10, time.Minute) {
+				problem(w, 429, "too many setup attempts")
+				return
+			}
+			var input struct {
+				Username string `json:"username"`
+				Password string `json:"password"`
+			}
+			if !decode(w, r, &input, 1024) {
+				return
+			}
+			if err := s.store.SetupUser(input.Username, input.Password); err != nil {
+				problem(w, 409, err.Error())
+				return
+			}
+			jsonResponse(w, 200, map[string]bool{"created": true})
+			return
+		}
 		if r.URL.Path == "/api/login" && r.Method == "POST" {
+			if s.setupRequired() {
+				problem(w, 409, "create your administrator account first")
+				return
+			}
 			s.login(w, r)
 			return
 		}
@@ -191,6 +262,16 @@ func (s *Server) Handler() http.Handler {
 			problem(w, 401, "session expired; sign in again")
 			return
 		}
+		if s.authMode == "users" {
+			a, exists := s.store.Account(sess.user.Username)
+			if !exists || a.Disabled || a.Version != sess.version {
+				s.mu.Lock()
+				delete(s.sessions, key)
+				s.mu.Unlock()
+				problem(w, 401, "account changed; sign in again")
+				return
+			}
+		}
 		if r.Method != "GET" {
 			if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Kiwi-CSRF")), []byte(sess.csrf)) != 1 {
 				problem(w, 403, "invalid CSRF token")
@@ -199,6 +280,16 @@ func (s *Server) Handler() http.Handler {
 			if !s.writeRate.allow(120, time.Minute) {
 				w.Header().Set("Retry-After", "60")
 				problem(w, 429, "too many changes; try again later")
+				return
+			}
+		}
+		if !roleAllows(sess.user.Role, r.Method, r.URL.Path) {
+			problem(w, 403, "your role does not permit this action")
+			return
+		}
+		if r.Method != "GET" && r.URL.Path != "/api/logout" {
+			if err := s.store.Record("request.authorized", sess.user.Username+" "+r.Method+" "+r.URL.Path); err != nil {
+				problem(w, 503, "could not record administrative request")
 				return
 			}
 		}
@@ -212,15 +303,34 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		Token string `json:"token"`
+		Token    string `json:"token"`
+		Username string `json:"username"`
+		Password string `json:"password"`
 	}
 	if !decode(w, r, &input, 1024) {
 		return
 	}
-	got := sha256.Sum256([]byte(input.Token))
-	if subtle.ConstantTimeCompare(s.token[:], got[:]) != 1 {
-		problem(w, 401, "invalid administrator token")
-		return
+	user := User{Username: "local-development", Role: "admin"}
+	var version uint64
+	switch s.authMode {
+	case "token":
+		got := sha256.Sum256([]byte(input.Token))
+		if subtle.ConstantTimeCompare(s.token[:], got[:]) != 1 {
+			problem(w, 401, "invalid administrator token")
+			return
+		}
+		user.Username = "legacy-admin"
+	case "users":
+		if len(input.Username) > 64 || len(input.Password) > 128 {
+			problem(w, 401, "invalid username or password")
+			return
+		}
+		a, ok := s.store.Authenticate(input.Username, input.Password)
+		if !ok {
+			problem(w, 401, "invalid username or password")
+			return
+		}
+		user, version = a.User, a.Version
 	}
 	token, err := randomToken()
 	if err != nil {
@@ -233,7 +343,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now()
-	sess := session{csrf: csrf, expires: now.Add(30 * time.Minute)}
+	sess := session{csrf: csrf, expires: now.Add(30 * time.Minute), user: user, version: version}
 	s.mu.Lock()
 	for id, value := range s.sessions {
 		if now.After(value.expires) {
@@ -248,12 +358,12 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	s.sessions[sha256.Sum256([]byte(token))] = sess
 	s.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: "kiwidefender_session", Value: token, Path: "/", HttpOnly: true, Secure: s.secure, SameSite: http.SameSiteStrictMode, MaxAge: 1800})
-	jsonResponse(w, 200, map[string]any{"csrf": csrf, "expires_at": sess.expires})
+	jsonResponse(w, 200, map[string]any{"csrf": csrf, "expires_at": sess.expires, "user": sess.user, "mode": s.authMode})
 }
 func (s *Server) route(w http.ResponseWriter, r *http.Request, key [32]byte, sess session) {
 	switch r.Method + " " + r.URL.Path {
 	case "GET /api/session":
-		jsonResponse(w, 200, map[string]any{"csrf": sess.csrf, "expires_at": sess.expires})
+		jsonResponse(w, 200, map[string]any{"csrf": sess.csrf, "expires_at": sess.expires, "user": sess.user, "mode": s.authMode})
 	case "POST /api/logout":
 		s.mu.Lock()
 		delete(s.sessions, key)
@@ -262,14 +372,11 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request, key [32]byte, ses
 		jsonResponse(w, 200, map[string]bool{"signed_out": true})
 	case "GET /api/overview":
 		f, scans, audit := s.store.Findings()
-		telemetry := s.events.Snapshot()
-		if !telemetry.SourceAvailable || telemetry.LastEventAt.Before(time.Now().Add(-2*time.Minute)) || (len(telemetry.Processes) == 0 && len(telemetry.Containers) == 0 && len(telemetry.Calls) == 0) {
-			runtimeTelemetry := s.store.RuntimeTelemetry()
-			if runtimeTelemetry.SourceAvailable {
-				telemetry = runtimeTelemetry
-			}
+		if sess.user.Role != "admin" {
+			audit = []Audit{}
 		}
-		jsonResponse(w, 200, map[string]any{"storage_healthy": s.store.Healthy(), "findings": f, "scans": scans, "audit": audit, "providers": s.providers(), "telemetry": telemetry, "appliances": s.store.Appliances()})
+		telemetry := s.store.OverviewTelemetry(s.events.Snapshot())
+		jsonResponse(w, 200, map[string]any{"integrations": map[string]any{"mcp_url": s.MCPResource, "repositories_enabled": s.repositories != nil}, "storage_healthy": s.store.Healthy(), "findings": f, "scans": scans, "audit": audit, "providers": s.providers(), "telemetry": telemetry, "appliances": s.store.Appliances()})
 	case "GET /api/search":
 		result, err := s.store.Search(r.URL.Query())
 		if err != nil {
@@ -277,6 +384,53 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request, key [32]byte, ses
 			return
 		}
 		jsonResponse(w, 200, result)
+	case "GET /api/repositories", "POST /api/repositories/scan":
+		if s.repositories == nil {
+			problem(w, 503, "Repository browsing is not configured; set repositories-root on the portal")
+			return
+		}
+		if r.Method == "GET" {
+			result, err := s.repositories.Browse(r.URL.Query().Get("path"))
+			if err != nil {
+				problem(w, 400, err.Error())
+				return
+			}
+			jsonResponse(w, 200, result)
+			return
+		}
+		var input struct {
+			Path string `json:"path"`
+		}
+		if !decode(w, r, &input, 1024) {
+			return
+		}
+		if err := s.repositories.Start(input.Path); err != nil {
+			problem(w, 409, err.Error())
+			return
+		}
+		jsonResponse(w, 202, map[string]string{"status": "scanning"})
+	case "GET /api/users":
+		jsonResponse(w, 200, s.store.Users())
+	case "GET /api/packages":
+		result, err := s.store.Packages(r.URL.Query())
+		if err != nil {
+			problem(w, 400, err.Error())
+			return
+		}
+		jsonResponse(w, 200, result)
+	case "POST /api/users":
+		var input struct {
+			User
+			Password string `json:"password"`
+		}
+		if !decode(w, r, &input, 2048) {
+			return
+		}
+		if err := s.store.SaveUser(input.User, input.Password); err != nil {
+			problem(w, 409, err.Error())
+			return
+		}
+		jsonResponse(w, 200, s.store.Users())
 	case "POST /api/findings/triage":
 		var input struct {
 			ID     string `json:"id"`

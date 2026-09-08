@@ -27,7 +27,7 @@ test('installation cannot publish or run lifecycle hooks', () => {
   assert.equal(p.private, true);
   assert.equal(p.publishConfig.access, 'restricted');
   assert.equal(p.publishConfig.tag, 'preview');
-  assert.equal(p.license, 'UNLICENSED');
+  assert.equal(p.license, 'Apache-2.0');
   for (const key of ['dependencies', 'optionalDependencies', 'peerDependencies']) {
     assert.equal(Object.keys(p[key] || {}).length, 0);
   }

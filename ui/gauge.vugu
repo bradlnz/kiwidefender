@@ -1,0 +1,4 @@
+<div class="usage-gauge"><span vg-content="c.Data.Label"></span><strong vg-content="c.Data.Text"></strong><meter vg-if="c.Data.Max > 0" min="0" :max="numberAttr(c.Data.Max)" :value="numberAttr(c.Data.Value)" :aria-label="c.Data.Label + `: ` + c.Data.Text"></meter></div>
+<script type="application/x-go">
+type Gauge struct { Data GaugeData }
+</script>

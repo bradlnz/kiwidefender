@@ -8,7 +8,7 @@ Instrumented apps -- bearer-authenticated JSON call batches -----+
                      recent process index
 ```
 
-The Go standard library is the only runtime dependency. Host sampling and Docker collectors are independent goroutines. Four workers bound Docker stats concurrency; eight handlers bound active call ingestion. A shared 128-connection budget and a global token-bucket call quota bound inbound work. HTTP timeouts, request/response size limits, a 4,096-event queue and bounded event deduplication avoid unbounded buffering in those paths. Process-index memory still scales with visible process count.
+The Go executables use the standard library plus pinned CVSS scoring and Go manifest parsing libraries (see THIRD_PARTY_NOTICES.md). Host sampling and Docker collectors are independent goroutines. Four workers bound Docker stats concurrency; eight handlers bound active call ingestion. A shared 128-connection budget and a global token-bucket call quota bound inbound work. HTTP timeouts, request/response size limits, a 4,096-event queue and bounded event deduplication avoid unbounded buffering in those paths. Process-index memory still scales with visible process count.
 
 A process key combines boot ID, collector-visible PID and start ticks. SDK identity additionally uses the innermost PID and PID namespace so host-observed container processes can match container-generated telemetry. Procfs is reread to reject PID reuse during collection. A temporarily unreadable process is not reported dead; CPU baselines reset after missing samples.
 

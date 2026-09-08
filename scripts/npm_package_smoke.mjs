@@ -39,7 +39,7 @@ try {
   assert.equal(manifest.name, '@kiwidefender/node');
   assert.equal(manifest.private, true, 'publication protection was removed');
   assert.equal(manifest.publishConfig.access, 'restricted');
-  assert.equal(manifest.license, 'UNLICENSED');
+  assert.equal(manifest.license, 'Apache-2.0');
   for (const field of ['dependencies','optionalDependencies','peerDependencies']) {
     assert.deepEqual(Object.keys(manifest[field] || {}), [], `${field} must remain empty in this package`);
   }

@@ -48,6 +48,7 @@ type Scan struct {
 	Findings       []Finding         `json:"findings"`
 	Inventory      []scanner.Package `json:"inventory,omitempty"`
 	Coverage       string            `json:"coverage,omitempty"`
+	Updates        *scanner.Updates  `json:"updates,omitempty"`
 }
 
 func ParseReport(b []byte, applianceID string) (Scan, error) {
@@ -60,7 +61,7 @@ func ParseReport(b []byte, applianceID string) (Scan, error) {
 	var scan Scan
 	decoder := json.NewDecoder(bytes.NewReader(b))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&scan) != nil || decoder.Decode(&struct{}{}) != io.EOF || scan.Format != "kiwidefender.scan/v1" || scan.Source != "kiwidefender_osv" || scan.ID != "" || scan.ApplianceID != "" || !scan.ReceivedAt.IsZero() || applianceID == "" || len(applianceID) > 128 || scan.Artifact == "" || len(scan.Artifact) > 512 || !validArtifactType(scan.ArtifactType) || len(scan.ImageID) > 256 || scan.ScannedAt.IsZero() || scan.ScannedAt.After(time.Now().Add(5*time.Minute)) || len(scan.ScannerVersion) > 64 || scan.Packages < 0 || scan.Packages > 10000 || len(scan.Tags) > 32 || len(scan.Warnings) > 32 || len(scan.Findings) > 5000 || (scan.Packages == 0 && len(scan.Findings) > 0) {
+	if decoder.Decode(&scan) != nil || decoder.Decode(&struct{}{}) != io.EOF || scan.Format != "kiwidefender.scan/v1" || (scan.Source != "kiwidefender_osv" && !(scan.Source == "kiwidefender_trivy" && scan.ArtifactType == "kubernetes_resource")) || scan.ID != "" || scan.ApplianceID != "" || !scan.ReceivedAt.IsZero() || applianceID == "" || len(applianceID) > 128 || scan.Artifact == "" || len(scan.Artifact) > 512 || !validArtifactType(scan.ArtifactType) || len(scan.ImageID) > 256 || scan.ScannedAt.IsZero() || scan.ScannedAt.After(time.Now().Add(5*time.Minute)) || len(scan.ScannerVersion) > 64 || scan.Packages < 0 || scan.Packages > 10000 || len(scan.Tags) > 32 || len(scan.Warnings) > 32 || len(scan.Findings) > 5000 || (scan.Packages == 0 && len(scan.Findings) > 0 && scan.ArtifactType != "repository" && scan.ArtifactType != "kubernetes_resource") {
 		return fail()
 	}
 	scan.ApplianceID = label(applianceID, 128)
@@ -73,6 +74,23 @@ func ParseReport(b []byte, applianceID string) (Scan, error) {
 	for _, p := range scan.Inventory {
 		if p.Name == "" || p.Version == "" || len(p.Name) > 256 || len(p.Version) > 256 || len(p.Target) > 512 || len(p.Manager) > 32 || len(p.Ecosystem) > 128 || len(p.Architecture) > 64 || len(p.SourceName) > 256 || len(p.SourceVersion) > 256 {
 			return fail()
+		}
+	}
+	if u := scan.Updates; u != nil {
+		if scan.ArtifactType != "linux_host" || (u.Status != "available" && u.Status != "unavailable") || u.CheckedAt.IsZero() || u.CheckedAt.After(time.Now().Add(5*time.Minute)) || len(u.Source) > 128 || len(u.Warning) > 512 || len(u.Packages) > 10000 || u.Status == "unavailable" && len(u.Packages) != 0 {
+			return fail()
+		}
+		installed := map[string]bool{}
+		for _, p := range scan.Inventory {
+			installed[p.Manager+"\x00"+p.Name+"\x00"+p.Version] = true
+		}
+		seen := map[string]bool{}
+		for _, p := range u.Packages {
+			key := p.Manager + "\x00" + p.Name + "\x00" + p.Installed
+			if !installed[key] || seen[key] || p.Available == "" || len(p.Available) > 256 || label(p.Available, 256) != p.Available || !osPackage(scanner.Package{Manager: p.Manager}) {
+				return fail()
+			}
+			seen[key] = true
 		}
 	}
 	scan.Artifact = label(scan.Artifact, 512)
@@ -104,7 +122,7 @@ func ParseReport(b []byte, applianceID string) (Scan, error) {
 		f.Target = label(f.Target, 512)
 		f.SeveritySource = label(f.SeveritySource, 64)
 		f.Severity = strings.ToUpper(f.Severity)
-		if severity(f.Severity) == 5 {
+		if severity(f.Severity) == 6 {
 			f.Severity = "UNKNOWN"
 		}
 		f.URL = advisoryURL(f.URL)
@@ -140,7 +158,7 @@ func validTagKey(value string) bool {
 }
 
 func validArtifactType(value string) bool {
-	return value == "go_module" || value == "linux_host" || value == "container_image"
+	return value == "kubernetes_resource" || value == "repository" || value == "go_module" || value == "linux_host" || value == "container_image"
 }
 func severity(s string) int {
 	switch s {
@@ -154,8 +172,10 @@ func severity(s string) int {
 		return 3
 	case "UNKNOWN":
 		return 4
+	case "NONE":
+		return 5
 	}
-	return 5
+	return 6
 }
 func label(s string, n int) string {
 	var b strings.Builder
@@ -182,6 +202,8 @@ func advisoryURL(value string) string {
 	return ""
 }
 func (s *Store) ApplyScan(scan Scan) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	next := s.data
@@ -231,15 +253,12 @@ func (s *Store) ApplyScan(scan Scan) (bool, error) {
 	if len(next.Audit) > 500 {
 		next.Audit = next.Audit[len(next.Audit)-500:]
 	}
-	b, err := json.Marshal(next)
-	if err != nil {
-		return false, err
-	}
-	if err = s.write("state.json", b); err != nil {
+	if err := s.saveState(next); err != nil {
 		return false, err
 	}
 	s.data = next
 	s.index = nil
+	s.revision++
 	return true, nil
 }
 func (s *Store) Findings() ([]Finding, []Scan, []Audit) {
@@ -280,6 +299,8 @@ func (s *Store) Triage(id, status string) error {
 	if status != "open" && status != "investigating" && status != "accepted_risk" && status != "resolved" {
 		return errors.New("invalid triage status")
 	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	exists := false
@@ -298,11 +319,11 @@ func (s *Store) Triage(id, status string) error {
 		next[k] = v
 	}
 	next[id] = status
-	old := s.data.Triage
-	s.data.Triage = next
-	if err := s.recordLocked("finding."+status, id); err != nil {
-		s.data.Triage = old
-		return err
+	nextState := s.data
+	nextState.Triage = next
+	nextState.Audit = append(append([]Audit(nil), nextState.Audit...), Audit{At: time.Now().UTC(), Action: "finding." + status, Object: id})
+	if len(nextState.Audit) > 500 {
+		nextState.Audit = nextState.Audit[len(nextState.Audit)-500:]
 	}
-	return nil
+	return s.commitFleet(nextState)
 }

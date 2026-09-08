@@ -49,7 +49,7 @@ func (s *Store) ApplyEvents(b []byte, appliance string) error {
 			Data          json.RawMessage `json:"data"`
 		} `json:"events"`
 	}
-	if strictJSON(b, &batch) != nil || batch.Format != "kiwidefender.events/v1" || !validTags(batch.Tags) || len(batch.Events) == 0 || len(batch.Events) > 128 {
+	if strictJSON(b, &batch) != nil || batch.Format != "kiwidefender.events/v1" || !validTags(batch.Tags) || len(batch.Events) == 0 || len(batch.Events) > model.MaxEventBatch {
 		return errors.New("invalid telemetry batch")
 	}
 	now := time.Now().UTC()
@@ -121,6 +121,8 @@ func (s *Store) ApplyEvents(b []byte, appliance string) error {
 		data, _ := json.Marshal(value)
 		records = append(records, Document{hashID(appliance, e.ID), e.Kind, appliance, batch.Tags, e.ObservedAt, now, data})
 	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	next := s.data
@@ -160,6 +162,8 @@ func (s *Store) Heartbeat(b []byte, id string) error {
 		}
 		keep[key] = true
 	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	next := s.data
