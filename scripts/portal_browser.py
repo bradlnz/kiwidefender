@@ -34,10 +34,10 @@ def main():
             # Actual WASM assets load under a policy that still blocks JS eval.
             expect(page.locator("#login-form")).to_be_visible()
             # CDP page.evaluate can bypass CSP. Execute a same-origin script normally.
-            page.route("**/csp-check.js", lambda route: route.fulfill(content_type="application/javascript", body="try { (0, eval)('1'); window.evalBlocked = false; } catch (e) { window.evalBlocked = e instanceof EvalError; }"), times=1)
+            page.route("**/csp-check.js", lambda route: route.fulfill(content_type="application/javascript", body="try { (0, eval)('1'); document.documentElement.dataset.evalBlocked = 'false'; } catch (e) { document.documentElement.dataset.evalBlocked = String(e instanceof EvalError); }"), times=1)
             page.evaluate("() => { const script = document.createElement('script'); script.src = '/csp-check.js'; document.head.append(script); }")
-            page.wait_for_function("window.evalBlocked !== undefined")
-            assert page.evaluate("window.evalBlocked")
+            # Playwright's wait_for_function itself uses eval in bundled Chromium.
+            expect(page.locator("html")).to_have_attribute("data-eval-blocked", "true")
             response = page.request.get(h.origin + "/portal.wasm")
             assert response.status == 200 and response.headers["content-type"] == "application/wasm"
             assert response.body()[:4] == b"\0asm"
