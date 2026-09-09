@@ -78,8 +78,9 @@ jobs:
       - name: Browser test tools
         run: |
           python3 -m venv /tmp/portal-browser-env
-          /tmp/portal-browser-env/bin/pip install playwright==1.62.0
+          /tmp/portal-browser-env/bin/pip install playwright==1.62.0 semgrep==1.176.1 ruff==0.16.6
           /tmp/portal-browser-env/bin/python -m playwright install --with-deps chromium
+          echo "/tmp/portal-browser-env/bin" >> "$GITHUB_PATH"
       - name: Desktop and mobile portal regression
         run: |
           make portal
@@ -109,7 +110,9 @@ jobs:
           go-version-file: .go-version
           cache: false
       - name: Build Linux AMD64 and ARM64 archives
-        run: make release
+        run: |
+          go mod download
+          make release
       - name: Verify reproducibility
         run: |
           cp dist/SHA256SUMS /tmp/kiwidefender-sums

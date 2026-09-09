@@ -19,7 +19,7 @@ def run(*args, **kwargs):
 
 
 def main():
-    module = json.loads(run("list", "-m", "-json", "github.com/vugu/vugu"))
+    module = json.loads(run("mod", "download", "-json", "github.com/vugu/vugu"))
     if module["Version"] != "v0.5.1":
         raise SystemExit("Review the CSP renderer patch before changing Vugu version")
     source = Path(module["Dir"])
