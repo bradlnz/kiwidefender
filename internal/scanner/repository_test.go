@@ -23,7 +23,7 @@ func TestRepositoryUnreadablePathsKeepReadableEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(private, 0700) })
-	_, findings, warnings, err := Repository(context.Background(), dir)
+	_, findings, warnings, _, err := Repository(context.Background(), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func TestRepositoryReadOnlyInventoryAndAudit(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(dir, "escape.pem")); err != nil {
 		t.Fatal(err)
 	}
-	packages, audits, warnings, err := Repository(context.Background(), dir)
+	packages, audits, warnings, _, err := Repository(context.Background(), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestRepositoryReadOnlyInventoryAndAudit(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, _, _, err := Repository(ctx, dir); err == nil {
+	if _, _, _, _, err := Repository(ctx, dir); err == nil {
 		t.Fatal("cancel ignored")
 	}
 }

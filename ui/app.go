@@ -204,6 +204,8 @@ type Root struct {
 	RepoPath, RepoResult                                  string
 	repoRequest                                           int
 	RepoBusy                                              bool
+	CodeScan, CodeQuery, CodeCategory, CodeFile           string
+	CodeOffset, CodeIssueOffset                           int
 	Modal                                                 *ModalData
 	hashCallback                                          js.Func
 }

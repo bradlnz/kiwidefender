@@ -11,6 +11,16 @@ scanner:
 	mkdir -p bin
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/kiwidefender-scan ./cmd/kiwidefender-scan
 
+.PHONY: sast-test
+sast-test:
+	command -v semgrep
+	$(GO) test -count=1 ./internal/scanner -run 'Test(SAST|RepositorySAST|RepositorySourceSAST)'
+
+.PHONY: code-test
+code-test:
+	command -v semgrep ruff revive eslint rubocop
+	KIWIDEFENDER_CODE_TEST=1 $(GO) test -count=1 ./internal/scanner ./internal/portal -run 'Test(Code|SAST|Repository|PortalRepository)'
+
 test: portal-ui
 	$(GO) test -race -count=1 -coverprofile=coverage.out ./...
 	$(GO) vet ./...
@@ -71,6 +81,19 @@ portal-browser: portal
 
 node-test:
 	node --test sdks/node/test.mjs sdks/node/*.test.mjs
+
+.PHONY: dotnet-test rust-test dotnet-package rust-package
+dotnet-test:
+	dotnet run --project sdks/dotnet/tests/Conformance.csproj
+
+rust-test:
+	cargo test --manifest-path sdks/rust/Cargo.toml
+
+dotnet-package:
+	dotnet pack sdks/dotnet/KiwiDefender.csproj -c Release -o dist/nuget
+
+rust-package:
+	cargo package --manifest-path sdks/rust/Cargo.toml --allow-dirty
 
 .PHONY: ruby-test rails-test
 ruby-test:

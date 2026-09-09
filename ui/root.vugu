@@ -33,6 +33,11 @@
         </form>
         <main:Users vg-if='c.View == "users" &amp;&amp; c.Admin() &amp;&amp; c.Data != nil' :App="c"></main:Users>
         <main:Repositories vg-if='c.View == "code" &amp;&amp; c.Operate() &amp;&amp; c.Data != nil' :App="c"></main:Repositories>
+        <div vg-if='c.View == "code" &amp;&amp; c.Data != nil' class="filters">
+          <input type="search" aria-label="Search code files and issues" placeholder="Filter by file, rule or message" .value="c.CodeQuery" @input='c.CodeQuery = event.PropString("target", "value"); c.CodeOffset = 0; c.CodeIssueOffset = 0; c.Rebuild()'/>
+          <select aria-label="Code issue category" .value="c.CodeCategory" @change='c.CodeCategory = event.PropString("target", "value"); c.CodeIssueOffset = 0; c.Rebuild()'><option value="">All issue categories</option><option value="security">Security</option><option value="reliability">Reliability</option><option value="maintainability">Maintainability</option></select>
+          <button vg-if='c.CodeFile != ""' @click='c.CodeFile = ""; c.CodeIssueOffset = 0; c.Rebuild()'>Show all files</button>
+        </div>
         <main:Skeleton vg-if="c.SearchBusy &amp;&amp; c.Result == nil" :Label="c.SearchLoadingLabel()"></main:Skeleton>
         <div :class="c.PanelClass()"><main:Panel vg-for="_, panel := range c.Panels" :Data="panel"></main:Panel></div>
         <main:Packages vg-if="len(c.PackageScans) > 0" :App="c"></main:Packages>

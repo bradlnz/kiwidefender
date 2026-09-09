@@ -28,3 +28,7 @@ internal/portal/web/portal.wasm*
 internal/portal/web/wasm_exec.js
 internal/portal/web/vugu-renderer.js
 ui/*_gen.go
+
+/sdks/dotnet/**/bin/
+/sdks/dotnet/**/obj/
+/sdks/rust/target/

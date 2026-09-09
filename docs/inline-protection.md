@@ -5,8 +5,11 @@ This branch implements the first **cooperative in-process admission** slice of
 middleware (`pkg/protection`), plus a dependency-free Node core/Express-compatible
 SDK (`sdks/node`). These are opt-in libraries, not changes to the running collector
 or portal. They are not published packages or a production-certified security boundary.
-Rails/Rack and ASP.NET Core adapters, OS process enforcement, portal policy management
-and authenticated policy distribution are still pending under Issue #6.
+See the [SDK index](../sdks/README.md) for Python, Ruby/Rack/Rails,
+[.NET/NuGet](../sdks/dotnet/README.md) and [Rust/Cargo](../sdks/rust/README.md).
+The .NET and Rust previews include the policy core and sync/async tool guards;
+ASP.NET Core and Rust web-framework adapters are not included. Portal policy
+management and authenticated policy distribution remain separate work.
 
 ## The request contract
 

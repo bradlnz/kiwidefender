@@ -15,6 +15,7 @@ import (
 )
 
 type Finding struct {
+	Category       string            `json:"category,omitempty"`
 	ID             string            `json:"id"`
 	Advisory       string            `json:"advisory"`
 	Severity       string            `json:"severity"`
@@ -32,23 +33,24 @@ type Finding struct {
 	Status         string            `json:"status"`
 }
 type Scan struct {
-	Format         string            `json:"format,omitempty"`
-	ID             string            `json:"id"`
-	Artifact       string            `json:"artifact"`
-	ArtifactType   string            `json:"artifact_type"`
-	ApplianceID    string            `json:"appliance_id,omitempty"`
-	ImageID        string            `json:"image_id,omitempty"`
-	ScannedAt      time.Time         `json:"scanned_at"`
-	ReceivedAt     time.Time         `json:"received_at"`
-	Source         string            `json:"source"`
-	ScannerVersion string            `json:"scanner_version,omitempty"`
-	Tags           map[string]string `json:"tags,omitempty"`
-	Packages       int               `json:"packages"`
-	Warnings       []string          `json:"warnings,omitempty"`
-	Findings       []Finding         `json:"findings"`
-	Inventory      []scanner.Package `json:"inventory,omitempty"`
-	Coverage       string            `json:"coverage,omitempty"`
-	Updates        *scanner.Updates  `json:"updates,omitempty"`
+	Code           *scanner.CodeAnalysis `json:"code,omitempty"`
+	Format         string                `json:"format,omitempty"`
+	ID             string                `json:"id"`
+	Artifact       string                `json:"artifact"`
+	ArtifactType   string                `json:"artifact_type"`
+	ApplianceID    string                `json:"appliance_id,omitempty"`
+	ImageID        string                `json:"image_id,omitempty"`
+	ScannedAt      time.Time             `json:"scanned_at"`
+	ReceivedAt     time.Time             `json:"received_at"`
+	Source         string                `json:"source"`
+	ScannerVersion string                `json:"scanner_version,omitempty"`
+	Tags           map[string]string     `json:"tags,omitempty"`
+	Packages       int                   `json:"packages"`
+	Warnings       []string              `json:"warnings,omitempty"`
+	Findings       []Finding             `json:"findings"`
+	Inventory      []scanner.Package     `json:"inventory,omitempty"`
+	Coverage       string                `json:"coverage,omitempty"`
+	Updates        *scanner.Updates      `json:"updates,omitempty"`
 }
 
 func ParseReport(b []byte, applianceID string) (Scan, error) {
@@ -61,10 +63,13 @@ func ParseReport(b []byte, applianceID string) (Scan, error) {
 	var scan Scan
 	decoder := json.NewDecoder(bytes.NewReader(b))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&scan) != nil || decoder.Decode(&struct{}{}) != io.EOF || scan.Format != "kiwidefender.scan/v1" || (scan.Source != "kiwidefender_osv" && !(scan.Source == "kiwidefender_trivy" && scan.ArtifactType == "kubernetes_resource")) || scan.ID != "" || scan.ApplianceID != "" || !scan.ReceivedAt.IsZero() || applianceID == "" || len(applianceID) > 128 || scan.Artifact == "" || len(scan.Artifact) > 512 || !validArtifactType(scan.ArtifactType) || len(scan.ImageID) > 256 || scan.ScannedAt.IsZero() || scan.ScannedAt.After(time.Now().Add(5*time.Minute)) || len(scan.ScannerVersion) > 64 || scan.Packages < 0 || scan.Packages > 10000 || len(scan.Tags) > 32 || len(scan.Warnings) > 32 || len(scan.Findings) > 5000 || (scan.Packages == 0 && len(scan.Findings) > 0 && scan.ArtifactType != "repository" && scan.ArtifactType != "kubernetes_resource") {
+	if decoder.Decode(&scan) != nil || decoder.Decode(&struct{}{}) != io.EOF || scan.Format != "kiwidefender.scan/v1" || (scan.Source != "kiwidefender_osv" && !(scan.Source == "kiwidefender_code" && scan.ArtifactType == "repository") && !(scan.Source == "kiwidefender_trivy" && scan.ArtifactType == "kubernetes_resource")) || scan.ID != "" || scan.ApplianceID != "" || !scan.ReceivedAt.IsZero() || applianceID == "" || len(applianceID) > 128 || scan.Artifact == "" || len(scan.Artifact) > 512 || !validArtifactType(scan.ArtifactType) || len(scan.ImageID) > 256 || scan.ScannedAt.IsZero() || scan.ScannedAt.After(time.Now().Add(5*time.Minute)) || len(scan.ScannerVersion) > 64 || scan.Packages < 0 || scan.Packages > 10000 || len(scan.Tags) > 32 || len(scan.Warnings) > 32 || len(scan.Findings) > 5000 || (scan.Packages == 0 && len(scan.Findings) > 0 && scan.ArtifactType != "repository" && scan.ArtifactType != "kubernetes_resource") {
 		return fail()
 	}
 	scan.ApplianceID = label(applianceID, 128)
+	if scan.Code != nil && (scan.ArtifactType != "repository" || scanner.ValidateCodeAnalysis(scan.Code) != nil) {
+		return fail()
+	}
 	if len(scan.Inventory) > 10000 || scan.Inventory != nil && len(scan.Inventory) != scan.Packages {
 		return fail()
 	}
@@ -110,6 +115,9 @@ func ParseReport(b []byte, applianceID string) (Scan, error) {
 	seen := map[string]bool{}
 	findings := scan.Findings[:0]
 	for _, f := range scan.Findings {
+		if f.Category != "" && f.Category != "security" && f.Category != "reliability" && f.Category != "maintainability" {
+			return fail()
+		}
 		if f.ID != "" || f.Status != "" || f.Artifact != "" || f.ApplianceID != "" || len(f.Tags) > 0 || f.Advisory == "" || f.Package == "" || len(f.Advisory) > 128 || len(f.Package) > 256 || len(f.PackagePath) > 512 || len(f.Installed) > 256 || len(f.Target) > 512 {
 			return fail()
 		}

@@ -1,0 +1,121 @@
+{
+  "rules": [
+    {
+      "id": "KDF-SAST-001",
+      "languages": ["go"],
+      "severity": "ERROR",
+      "message": "TLS certificate verification is disabled; enable certificate and hostname verification",
+      "pattern": "tls.Config{..., InsecureSkipVerify: true, ...}"
+    },
+    {
+      "id": "KDF-SAST-002",
+      "languages": ["go"],
+      "severity": "WARNING",
+      "message": "Shell command execution requires review; pass arguments directly to an executable instead of invoking a shell",
+      "pattern-either": [
+        {"pattern": "exec.Command(\"sh\", \"-c\", ...)"},
+        {"pattern": "exec.Command(\"bash\", \"-c\", ...)"},
+        {"pattern": "exec.Command(\"/bin/sh\", \"-c\", ...)"},
+        {"pattern": "exec.Command(\"/bin/bash\", \"-c\", ...)"},
+        {"pattern": "exec.CommandContext($CTX, \"sh\", \"-c\", ...)"},
+        {"pattern": "exec.CommandContext($CTX, \"bash\", \"-c\", ...)"},
+        {"pattern": "exec.CommandContext($CTX, \"/bin/sh\", \"-c\", ...)"},
+        {"pattern": "exec.CommandContext($CTX, \"/bin/bash\", \"-c\", ...)"}
+      ]
+    },
+    {
+      "id": "KDF-SAST-003",
+      "languages": ["python"],
+      "severity": "WARNING",
+      "message": "Dynamic Python code execution requires review; never evaluate untrusted input",
+      "pattern-either": [{"pattern": "eval(...)"}, {"pattern": "exec(...)"}]
+    },
+    {
+      "id": "KDF-SAST-004",
+      "languages": ["python"],
+      "severity": "WARNING",
+      "message": "Python subprocess enables shell interpretation; use an argument list with shell=False",
+      "pattern-either": [
+        {"pattern": "subprocess.run(..., shell=True, ...)"},
+        {"pattern": "subprocess.call(..., shell=True, ...)"},
+        {"pattern": "subprocess.check_call(..., shell=True, ...)"},
+        {"pattern": "subprocess.check_output(..., shell=True, ...)"},
+        {"pattern": "subprocess.Popen(..., shell=True, ...)"}
+      ]
+    },
+    {
+      "id": "KDF-SAST-005",
+      "languages": ["python"],
+      "severity": "WARNING",
+      "message": "Deserialization can execute Python code; accept only trusted data or use a safe data format",
+      "pattern-either": [
+        {"pattern": "pickle.load(...)"}, {"pattern": "pickle.loads(...)"},
+        {"pattern": "yaml.unsafe_load(...)"}, {"pattern": "yaml.unsafe_load_all(...)"}
+      ]
+    },
+    {
+      "id": "KDF-SAST-006",
+      "languages": ["python"],
+      "severity": "ERROR",
+      "message": "HTTP client disables TLS certificate verification; remove verify=False",
+      "pattern-either": [
+        {"pattern": "requests.get(..., verify=False, ...)"},
+        {"pattern": "requests.post(..., verify=False, ...)"},
+        {"pattern": "requests.put(..., verify=False, ...)"},
+        {"pattern": "requests.delete(..., verify=False, ...)"},
+        {"pattern": "requests.request(..., verify=False, ...)"}
+      ]
+    },
+    {
+      "id": "KDF-SAST-007",
+      "languages": ["javascript", "typescript"],
+      "severity": "WARNING",
+      "message": "Dynamic JavaScript code execution requires review; never evaluate untrusted input",
+      "pattern-either": [{"pattern": "eval(...)"}, {"pattern": "new Function(...)"}]
+    },
+    {
+      "id": "KDF-SAST-008",
+      "languages": ["javascript", "typescript"],
+      "severity": "WARNING",
+      "message": "Node.js shell execution requires review; use execFile or spawn with shell disabled",
+      "pattern-either": [
+        {"pattern": "require('child_process').exec(...)"},
+        {"pattern": "require('child_process').execSync(...)"},
+        {"pattern": "require('node:child_process').exec(...)"},
+        {"pattern": "require('node:child_process').execSync(...)"},
+        {"patterns": [
+          {"pattern-inside": "import $CP from 'child_process'; ..."},
+          {"pattern-either": [{"pattern": "$CP.exec(...)"}, {"pattern": "$CP.execSync(...)"}]}
+        ]},
+        {"patterns": [
+          {"pattern-inside": "import $CP from 'node:child_process'; ..."},
+          {"pattern-either": [{"pattern": "$CP.exec(...)"}, {"pattern": "$CP.execSync(...)"}]}
+        ]}
+      ]
+    },
+    {
+      "id": "KDF-SAST-009",
+      "languages": ["javascript", "typescript"],
+      "severity": "ERROR",
+      "message": "TLS certificate verification is disabled; remove rejectUnauthorized:false",
+      "pattern": "{..., rejectUnauthorized: false, ...}"
+    },
+    {
+      "id": "KDF-SAST-010",
+      "languages": ["ruby"],
+      "severity": "WARNING",
+      "message": "Dynamic Ruby code execution requires review; never evaluate untrusted input",
+      "pattern-either": [{"pattern": "eval(...)"}, {"pattern": "Kernel.eval(...)"}]
+    },
+    {
+      "id": "KDF-SAST-011",
+      "languages": ["ruby"],
+      "severity": "WARNING",
+      "message": "Deserialization can instantiate unsafe Ruby objects; use JSON or YAML.safe_load for untrusted data",
+      "pattern-either": [
+        {"pattern": "Marshal.load(...)"}, {"pattern": "Marshal.restore(...)"},
+        {"pattern": "YAML.unsafe_load(...)"}, {"pattern": "YAML.unsafe_load_file(...)"}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,129 @@
+package main
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+)
+
+func (c *Root) codeAnalysis() {
+	c.Title = "Analyze the code in a folder."
+	c.Description = "Source files, security issues, bugs and maintainability findings from local static analysis."
+	c.PackageScans = nil
+	projects := panel("Analyzed folders", "Select a folder to explore its source files and issues.", "Folder / appliance", "Source files", "Last analysis", "Results")
+	var selected Object
+	for _, scan := range c.Data.List("scans") {
+		if scan.Text("artifact_type") != "repository" {
+			continue
+		}
+		key := scan.Text("appliance_id") + "\x00" + scan.Text("artifact")
+		if selected == nil || key == c.CodeScan {
+			selected = scan
+		}
+		count := "Rescan required"
+		if scan["code"] != nil {
+			count = fmt.Sprint(len(scan.Obj("code").List("files")))
+		}
+		projects.Rows = append(projects.Rows, []Cell{lines(scan.Text("artifact"), scan.Text("appliance_id")), text(count), text(stamp(scan.Text("scanned_at"))), action("View analysis", func() {
+			c.CodeScan, c.CodeFile = key, ""
+			c.CodeOffset, c.CodeIssueOffset = 0, 0
+			c.Rebuild()
+		})})
+	}
+	if selected == nil {
+		projects.Empty, projects.Hint = "No folders analyzed", "Choose a folder above and select Analyze folder."
+		c.Panels = append(c.Panels, projects)
+		return
+	}
+	c.Panels = append(c.Panels, projects)
+	if selected["code"] == nil {
+		p := panel("Source analysis not recorded", "This older report contains dependency or audit findings. Analyze the folder again to inspect its source files.")
+		c.Panels = append(c.Panels, p)
+		return
+	}
+	code := selected.Obj("code")
+	var sourceIssues, dependencyIssues []Object
+	counts := map[string]int{}
+	fileCounts := map[string]int{}
+	for _, f := range c.Data.List("findings") {
+		if f.Text("artifact") != selected.Text("artifact") || f.Text("appliance_id") != selected.Text("appliance_id") {
+			continue
+		}
+		if f.Text("installed") != "working-tree" {
+			dependencyIssues = append(dependencyIssues, f)
+			continue
+		}
+		sourceIssues = append(sourceIssues, f)
+		counts[fallback(f.Text("category"), "security")]++
+		path := f.Text("target")
+		if i := strings.LastIndex(path, ":"); i >= 0 {
+			path = path[:i]
+		}
+		fileCounts[path]++
+	}
+	files, linesTotal := code.List("files"), 0
+	languages := map[string]bool{}
+	for _, f := range files {
+		linesTotal += int(f.Number("lines"))
+		languages[f.Text("language")] = true
+	}
+	var names []string
+	for name := range languages {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	c.Stats = [][3]string{{"Source files", fmt.Sprint(len(files)), strings.Join(names, ", ")}, {"Lines", fmt.Sprint(linesTotal), "Physical source lines"}, {"Security", fmt.Sprint(counts["security"]), "Review required"}, {"Reliability", fmt.Sprint(counts["reliability"]), "Potential bugs"}, {"Maintainability", fmt.Sprint(counts["maintainability"]), "Code-quality issues"}}
+	coverage := panel("Analysis coverage", selected.Text("artifact"), "Analyzer", "Status", "Details")
+	for _, a := range code.List("analyzers") {
+		coverage.Rows = append(coverage.Rows, []Cell{text(a.Text("name")), badge(strings.ToUpper(a.Text("status"))), text(a.Text("warning"))})
+	}
+	for _, w := range list(selected["warnings"]) {
+		coverage.Lines = append(coverage.Lines, fmt.Sprint(w))
+	}
+	if len(files) == 0 {
+		coverage.Empty, coverage.Hint = "No supported source files found", "Choose a folder containing Go, Python, JavaScript, TypeScript or Ruby code."
+	}
+	c.Panels = append(c.Panels, coverage)
+	query := strings.ToLower(c.CodeQuery)
+	filePanel := panel("Source files", "Select a file to see its issues. Zero issues is meaningful only when its analyzers completed.", "File", "Language", "Lines", "Issues", "Details")
+	var filtered []Object
+	for _, f := range files {
+		if strings.Contains(strings.ToLower(f.Text("path")), query) {
+			filtered = append(filtered, f)
+		}
+	}
+	for _, f := range filtered[min(c.CodeOffset, len(filtered)):min(c.CodeOffset+100, len(filtered))] {
+		filePanel.Rows = append(filePanel.Rows, []Cell{text(f.Text("path")), text(f.Text("language")), text(f["lines"]), text(fileCounts[f.Text("path")]), action("View issues", func() { c.CodeFile = f.Text("path"); c.CodeIssueOffset = 0; c.Rebuild() })})
+	}
+	filePanel.Total, filePanel.Offset, filePanel.Limit = len(filtered), c.CodeOffset, 100
+	filePanel.Previous = func() { c.CodeOffset = max(0, c.CodeOffset-100); c.Rebuild() }
+	filePanel.Next = func() { c.CodeOffset += 100; c.Rebuild() }
+	c.Panels = append(c.Panels, filePanel)
+	issues := panel("Code issues", fallback(c.CodeFile, "All files in the selected folder"), "File / line", "Category", "Severity", "Rule / issue", "Review")
+	var matches []Object
+	for _, f := range sourceIssues {
+		if c.CodeFile != "" && !strings.HasPrefix(f.Text("target"), c.CodeFile+":") {
+			continue
+		}
+		if c.CodeCategory != "" && fallback(f.Text("category"), "security") != c.CodeCategory {
+			continue
+		}
+		if !strings.Contains(strings.ToLower(f.Text("target")+" "+f.Text("advisory")+" "+f.Text("title")), query) {
+			continue
+		}
+		matches = append(matches, f)
+	}
+	for _, f := range matches[min(c.CodeIssueOffset, len(matches)):min(c.CodeIssueOffset+100, len(matches))] {
+		issues.Rows = append(issues.Rows, []Cell{text(f.Text("target")), text(fallback(f.Text("category"), "security")), badge(f.Text("severity")), lines(f.Text("advisory"), f.Text("title")), action("Review issue", func() { c.ShowFinding(f) })})
+	}
+	if len(matches) == 0 {
+		issues.Empty, issues.Hint = "No matching code issues", "Check analysis coverage above; unavailable analyzers do not establish clean code."
+	}
+	issues.Total, issues.Offset, issues.Limit = len(matches), c.CodeIssueOffset, 100
+	issues.Previous = func() { c.CodeIssueOffset = max(0, c.CodeIssueOffset-100); c.Rebuild() }
+	issues.Next = func() { c.CodeIssueOffset += 100; c.Rebuild() }
+	c.Panels = append(c.Panels, issues)
+	if len(dependencyIssues) > 0 {
+		c.Panels = append(c.Panels, c.findingsPanel("Dependency vulnerabilities", dependencyIssues))
+	}
+}

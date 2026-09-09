@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -18,19 +19,32 @@ import (
 
 // Repository inspects a linked working tree without invoking its code, Git,
 // package managers or hooks. os.Root confines reads even if symlinks change.
-func Repository(ctx context.Context, path string) ([]Package, []Finding, []string, error) {
+func Repository(ctx context.Context, path string) ([]Package, []Finding, []string, *CodeAnalysis, error) {
 	root, err := os.OpenRoot(path)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	defer root.Close()
 	return RepositoryRoot(ctx, root)
 }
 
 // RepositoryRoot scans an already confined directory supplied by the portal.
-func RepositoryRoot(ctx context.Context, root *os.Root) ([]Package, []Finding, []string, error) {
+func RepositoryRoot(ctx context.Context, root *os.Root) ([]Package, []Finding, []string, *CodeAnalysis, error) {
+	return repositoryRoot(ctx, root, true)
+}
+
+func repositoryRoot(ctx context.Context, root *os.Root, dependencies bool) ([]Package, []Finding, []string, *CodeAnalysis, error) {
+	code := &CodeAnalysis{Files: []CodeFile{}, Analyzers: []CodeAnalyzer{}}
 	packages, audits := []Package{}, []Finding{}
-	warnings := []string{"Dependency inventory covers go.mod, npm package-lock v2/v3 and exactly pinned requirements.txt; other formats and runtime reachability are not assessed", "Code audit checks private-key headers, privileged Dockerfile users and unpinned Dockerfile bases in the current working tree; it is not a full SAST or Git history audit"}
+	warnings := []string{"Dependency inventory covers go.mod, npm package-lock v2/v3 and exactly pinned requirements.txt; other formats and runtime reachability are not assessed", "Code audit checks private-key headers and Dockerfiles; local Semgrep rules assess selected Go, Python, JavaScript/TypeScript and Ruby security patterns, without cross-file reachability or Git history analysis"}
+	// Analyze only copies obtained through the confined reader, never the live tree
+	// or repository-controlled Semgrep configuration, plugins or ignore files.
+	sastDir, err := os.MkdirTemp("", "kiwidefender-sast-")
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	defer os.RemoveAll(sastDir)
+	sources := map[string]int{}
 	files, total := 0, int64(0)
 	warn := func(message string) {
 		if len(warnings) < 30 {
@@ -46,7 +60,7 @@ func RepositoryRoot(ctx context.Context, root *os.Root) ([]Package, []Finding, [
 		packages = append(packages, p)
 		return nil
 	}
-	err := fs.WalkDir(root.FS(), ".", func(path string, entry fs.DirEntry, walkErr error) error {
+	err = fs.WalkDir(root.FS(), ".", func(path string, entry fs.DirEntry, walkErr error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -65,7 +79,7 @@ func RepositoryRoot(ctx context.Context, root *os.Root) ([]Package, []Finding, [
 		}
 		if entry.IsDir() {
 			switch entry.Name() {
-			case ".git", "node_modules", "vendor", ".venv", "venv", "dist", "bin", "test-results", "portal-data", "portal-secrets", "data", "appliance-spool":
+			case ".git", "obj", "target", "__pycache__", "node_modules", "vendor", ".venv", "venv", "dist", "bin", "test-results", "portal-data", "portal-secrets", "data", "appliance-spool":
 				return fs.SkipDir
 			}
 			return nil
@@ -106,78 +120,95 @@ func RepositoryRoot(ctx context.Context, root *os.Root) ([]Package, []Finding, [
 			return errors.New("repository audit exceeds 64 MiB read limit")
 		}
 		name := entry.Name()
-		switch name {
-		case "go.mod":
-			module, err := modfile.Parse(path, data, nil)
-			if err != nil {
-				return fmt.Errorf("invalid Go manifest: %s", path)
-			}
-			for _, required := range module.Require {
-				p := Package{Name: required.Mod.Path, Version: required.Mod.Version, Ecosystem: "Go", Manager: "go", Target: path}
-				for _, replacement := range module.Replace {
-					if replacement.Old.Path == p.Name && (replacement.Old.Version == "" || replacement.Old.Version == p.Version) {
-						p.Name, p.Version = replacement.New.Path, replacement.New.Version
-						break
+		if dependencies {
+			switch name {
+			case "go.mod":
+				module, err := modfile.Parse(path, data, nil)
+				if err != nil {
+					return fmt.Errorf("invalid Go manifest: %s", path)
+				}
+				for _, required := range module.Require {
+					p := Package{Name: required.Mod.Path, Version: required.Mod.Version, Ecosystem: "Go", Manager: "go", Target: path}
+					for _, replacement := range module.Replace {
+						if replacement.Old.Path == p.Name && (replacement.Old.Version == "" || replacement.Old.Version == p.Version) {
+							p.Name, p.Version = replacement.New.Path, replacement.New.Version
+							break
+						}
+					}
+					if p.Version == "" {
+						continue
+					}
+					if err := add(p); err != nil {
+						return err
 					}
 				}
-				if p.Version == "" {
-					continue
-				}
-				if err := add(p); err != nil {
-					return err
-				}
-			}
-		case "package-lock.json":
-			var lock struct {
-				LockfileVersion int
-				Packages        map[string]struct {
-					Name, Version string
-					Link          bool
-				}
-			}
-			if json.Unmarshal(data, &lock) != nil {
-				return fmt.Errorf("invalid npm lockfile: %s", path)
-			}
-			if lock.LockfileVersion != 2 && lock.LockfileVersion != 3 {
-				return fmt.Errorf("npm lockfile v2/v3 required: %s", path)
-			}
-			for location, p := range lock.Packages {
-				if location == "" || p.Link || p.Version == "" {
-					continue
-				}
-				if p.Name == "" {
-					_, p.Name, _ = strings.Cut(location, "node_modules/")
-					if i := strings.LastIndex(p.Name, "node_modules/"); i >= 0 {
-						p.Name = p.Name[i+len("node_modules/"):]
+			case "package-lock.json":
+				var lock struct {
+					LockfileVersion int
+					Packages        map[string]struct {
+						Name, Version string
+						Link          bool
 					}
 				}
-				if p.Name == "" || strings.ContainsAny(p.Version, "/ :") {
-					continue
+				if json.Unmarshal(data, &lock) != nil {
+					return fmt.Errorf("invalid npm lockfile: %s", path)
 				}
-				if err := add(Package{Name: p.Name, Version: p.Version, Ecosystem: "npm", Manager: "npm", Target: path}); err != nil {
-					return err
+				if lock.LockfileVersion != 2 && lock.LockfileVersion != 3 {
+					return fmt.Errorf("npm lockfile v2/v3 required: %s", path)
 				}
-			}
-		case "requirements.txt":
-			for _, line := range strings.Split(string(data), "\n") {
-				line = strings.TrimSpace(strings.SplitN(line, "#", 2)[0])
-				if line == "" {
-					continue
+				for location, p := range lock.Packages {
+					if location == "" || p.Link || p.Version == "" {
+						continue
+					}
+					if p.Name == "" {
+						_, p.Name, _ = strings.Cut(location, "node_modules/")
+						if i := strings.LastIndex(p.Name, "node_modules/"); i >= 0 {
+							p.Name = p.Name[i+len("node_modules/"):]
+						}
+					}
+					if p.Name == "" || strings.ContainsAny(p.Version, "/ :") {
+						continue
+					}
+					if err := add(Package{Name: p.Name, Version: p.Version, Ecosystem: "npm", Manager: "npm", Target: path}); err != nil {
+						return err
+					}
 				}
-				match := pinnedRequirement.FindStringSubmatch(line)
-				if match == nil {
-					continue
-				}
-				if err := add(Package{Name: strings.ToLower(pythonName.ReplaceAllString(match[1], "-")), Version: match[2], Ecosystem: "PyPI", Manager: "pip", Target: path}); err != nil {
-					return err
+			case "requirements.txt":
+				for _, line := range strings.Split(string(data), "\n") {
+					line = strings.TrimSpace(strings.SplitN(line, "#", 2)[0])
+					if line == "" {
+						continue
+					}
+					match := pinnedRequirement.FindStringSubmatch(line)
+					if match == nil {
+						continue
+					}
+					if err := add(Package{Name: strings.ToLower(pythonName.ReplaceAllString(match[1], "-")), Version: match[2], Ecosystem: "PyPI", Manager: "pip", Target: path}); err != nil {
+						return err
+					}
 				}
 			}
 		}
 		if strings.IndexByte(string(data), 0) >= 0 {
 			return nil
 		}
+		if sastSource(path) {
+			target := filepath.Join(sastDir, "source", path)
+			if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+				return err
+			}
+			if err := os.WriteFile(target, data, 0600); err != nil {
+				return err
+			}
+			sources[path] = strings.Count(string(data), "\n") + 1
+			lines := sources[path]
+			if len(data) == 0 || data[len(data)-1] == '\n' {
+				lines--
+			}
+			code.Files = append(code.Files, CodeFile{Path: path, Language: codeLanguage(path), Lines: lines})
+		}
 		for i, line := range strings.Split(string(data), "\n") {
-			finding := Finding{Package: name, Installed: "working-tree", Target: fmt.Sprintf("%s:%d", path, i+1), SeveritySource: "KiwiDefender static audit"}
+			finding := Finding{Category: "security", Package: name, Installed: "working-tree", Target: fmt.Sprintf("%s:%d", path, i+1), SeveritySource: "KiwiDefender static audit"}
 			trimmed := strings.TrimSpace(line)
 			switch {
 			case privateKeyHeader.MatchString(trimmed):
@@ -204,11 +235,42 @@ func RepositoryRoot(ctx context.Context, root *os.Root) ([]Package, []Finding, [
 		}
 		return nil
 	})
+	if err == nil && len(sources) > 0 {
+		var quality []Finding
+		quality, err = analyzeCode(ctx, sastDir, sources, code)
+		audits = append(audits, quality...)
+	}
+	if err == nil && len(sources) > 0 {
+		var findings []Finding
+		var warning string
+		findings, warning, err = repositorySAST(ctx, sastDir, sources)
+		status := "complete"
+		if warning != "" {
+			status = "partial"
+		}
+		if strings.Contains(warning, "unavailable") {
+			status = "unavailable"
+		}
+		code.Analyzers = append(code.Analyzers, CodeAnalyzer{Name: "Semgrep security", Status: status, Warning: warning})
+		if warning != "" {
+			// Keep engine availability visible even when per-file warnings filled the cap.
+			warnings = append([]string{warning}, warnings...)
+		}
+		audits = append(audits, findings...)
+		if len(audits) > 1000 {
+			err = errors.New("repository audit exceeds 1,000 findings")
+		}
+	}
+	for _, analyzer := range code.Analyzers {
+		if analyzer.Warning != "" && analyzer.Name != "Semgrep security" {
+			warn(analyzer.Warning)
+		}
+	}
 	sort.Slice(packages, func(i, j int) bool {
 		a, b := packages[i], packages[j]
 		return a.Target+"\x00"+a.Name+"\x00"+a.Version < b.Target+"\x00"+b.Name+"\x00"+b.Version
 	})
-	return packages, audits, warnings, err
+	return packages, audits, warnings, code, err
 }
 
 var pinnedRequirement = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9_.-]*)(?:\[[A-Za-z0-9_,.-]+\])?==([A-Za-z0-9][A-Za-z0-9_.+!-]*)$`)

@@ -28,6 +28,7 @@ type Package struct {
 }
 
 type Finding struct {
+	Category       string `json:"category,omitempty"`
 	Advisory       string `json:"advisory"`
 	Severity       string `json:"severity"`
 	SeveritySource string `json:"severity_source"`
@@ -40,6 +41,7 @@ type Finding struct {
 }
 
 type Report struct {
+	Code           *CodeAnalysis     `json:"code,omitempty"`
 	Format         string            `json:"format"`
 	Artifact       string            `json:"artifact"`
 	ArtifactType   string            `json:"artifact_type"`

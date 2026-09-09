@@ -34,7 +34,7 @@ subscription is required.
 - **Multiple appliances:** unique node credentials, HTTPS delivery, searchable tags, heartbeats and durable retry queues.
 - **Go + WebAssembly UI:** Vugu components render the console locally in your browser; no CDN or Node build toolchain.
 - **Your access controls:** first-launch administrator setup, Admin / Operator / Viewer accounts, and token-free local development after setup.
-- **Local code scans:** link working trees on a scanning node; inspect dependency CVEs and bounded static audit findings without running repository scripts.
+- **Local code scans:** inspect dependency CVEs and local Semgrep source-security findings for Go, Python, JavaScript/TypeScript and Ruby without running repository scripts.
 - **OAuth MCP:** an optional read-only HTTP endpoint for external clients, with token introspection and explicit mappings to existing users. The AI settings page has been removed.
 
 The Go executables embed the Vugu WebAssembly UI and use pinned CVSS and Go manifest parsers. CouchDB persists the
@@ -51,9 +51,9 @@ flowchart LR
 ```
 
 The collector and scanner observe and report; they do not install patches or kill
-processes. Separate opt-in [Go, Node, Python and Ruby application guards](docs/inline-protection.md)
-can reject covered operations at instrumented call sites. See each [SDK](sdks) for
-its actual coverage. Native macOS/Windows host collection is not implemented.
+processes. Separate opt-in [application guards](docs/inline-protection.md)
+can reject covered operations at instrumented call sites. See the [Go, Node, Python, Ruby, .NET/NuGet and Rust/Cargo SDKs](sdks) for
+their actual coverage. Native macOS/Windows host collection is not implemented.
 
 ## Install an appliance
 
@@ -136,31 +136,29 @@ Read [setup](docs/setup.md), [roles and migration](docs/auth-and-couchdb.md), an
 [the portal contract](docs/portal.md). Existing file-backed state requires the explicit
 one-time `--couchdb-migrate` option; preserve the master key and back up state first.
 
-## Local repository scans
+## Folder code analysis
 
-Enable local browsing with `--repositories-root=/path/containing/checkouts` on the
-portal. Under **Code scans → Explore local repositories**, open a folder and select
-**Scan repository**. Administrators and operators can scan; viewers can read the
-resulting reports. Scans run in the background and persist to the workspace.
+Under **Code scans**, choose a folder and select **Analyze folder**. Enable browsing
+with `--repositories-root=/path/containing/projects` on the portal. Administrators
+and operators can analyze folders; viewers can inspect completed reports. Results
+show source files, physical line counts, analyzer coverage and security, reliability
+and maintainability issues with file/line locations. No Git repository is required.
 
-For repositories on remote scanning nodes, add
-`--repo-dir=/absolute/path/to/checkout` to an appliance scanner's existing
-command, preserving its delivery configuration. Repeat the flag for multiple
-repositories. The next scan appears under **Code scans** with the scanning node,
-repository path, dependency inventory, coverage and findings.
-
-To inspect a checkout and write a local report without delivering it:
+The future job engine can invoke the one-shot worker and capture its JSON report:
 
 ```sh
-./bin/kiwidefender-scan --repository-report /absolute/path/to/checkout > repository-scan.json
+./bin/kiwidefender-scan --code-report /absolute/path/to/folder > code-analysis.json
 ```
 
-Current dependency coverage is `go.mod`, npm `package-lock.json` v2/v3 and exactly
-pinned `requirements.txt`. Static checks identify private-key headers, explicit
-root Dockerfile users and unpinned base-image references. Source contents and key
-material are not sent to OSV; package names, ecosystems and versions are. This is
-a bounded working-tree audit, not full SAST, Git history scanning or proof of
-runtime exploitability. [Linking, limits and audit rules →](docs/code-scanning.md)
+The worker reads source files without building the project or querying dependency
+advisories. It uses locally installed Semgrep, Revive, Ruff, ESLint and RuboCop for
+Go, Python, JavaScript/TypeScript and Ruby. Missing analyzers are reported explicitly.
+Scheduling, retries and delivery belong to the calling job engine; the portal's
+manual action currently invokes the same analyzer directly.
+
+Existing `--repository-report` and appliance `--repo-dir` scans also include
+supported dependency inventory and OSV lookups. See [code analysis setup, worker
+contract and coverage](docs/code-scanning.md).
 
 ## MCP and authentication
 

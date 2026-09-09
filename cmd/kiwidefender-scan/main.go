@@ -67,6 +67,7 @@ func run() error {
 	kubernetesReport := flag.String("kubernetes-report", "", "full Trivy Kubernetes JSON report to deliver (requires --once and --cluster-id)")
 	clusterID := flag.String("cluster-id", "", "stable Kubernetes cluster identity")
 	repositoryReport := flag.String("repository-report", "", "scan one repository and emit a JSON report to stdout; no delivery")
+	codeReport := flag.String("code-report", "", "analyze source code in one folder for a job worker; JSON stdout, no network or delivery")
 	flag.Parse()
 	if *kubernetesReport != "" && (!*once || *clusterID == "") {
 		return errors.New("kubernetes-report requires once and cluster-id")
@@ -74,6 +75,31 @@ func run() error {
 	if *showVersion {
 		fmt.Println(version)
 		return nil
+	}
+	if *codeReport != "" {
+		if *repositoryReport != "" || *kubernetesReport != "" {
+			return errors.New("select one report mode")
+		}
+		path, err := filepath.Abs(*codeReport)
+		if err != nil || len(path) > 512 {
+			return errors.New("invalid code folder path")
+		}
+		folder, err := os.OpenRoot(path)
+		if err != nil {
+			return err
+		}
+		defer folder.Close()
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+		defer cancel()
+		report, scanErr := scanner.AnalyzeCode(ctx, folder, path, version)
+		if report.Format != "" {
+			if err := json.NewEncoder(os.Stdout).Encode(report); err != nil {
+				return err
+			}
+		}
+		return scanErr
 	}
 	if *repositoryReport != "" {
 		path, err := filepath.Abs(*repositoryReport)
@@ -406,13 +432,14 @@ func scanRepositories(ctx context.Context, paths []string, emit func(scanner.Rep
 	defer client.CloseIdleConnections()
 	var failures []error
 	for _, path := range paths {
-		packages, audits, warnings, err := scanner.Repository(ctx, path)
+		packages, audits, warnings, code, err := scanner.Repository(ctx, path)
 		if err != nil {
 			failures = append(failures, fmt.Errorf("repository %s: %w", path, err))
 			continue
 		}
 		report := scanner.Assess(ctx, client, path, "repository", "", version, packages, warnings)
 		report.Findings = append(report.Findings, audits...)
+		report.Code = code
 		if len(report.Findings) > 5000 {
 			failures = append(failures, errors.New("repository findings exceed ingestion limit"))
 			continue

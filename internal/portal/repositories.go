@@ -2,12 +2,10 @@ package portal
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
-	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -124,12 +122,8 @@ func (b *RepositoryBrowser) Start(path string) error {
 		defer root.Close()
 		ctx, cancel := context.WithTimeout(b.ctx, 10*time.Minute)
 		defer cancel()
-		packages, audits, warnings, err := scanner.RepositoryRoot(ctx, root)
+		report, err := scanner.AnalyzeCode(ctx, root, "local-repository:"+path, "portal")
 		if err == nil {
-			client := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{Proxy: nil, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-			report := scanner.Assess(ctx, client, "local-repository:"+path, "repository", "", "portal", packages, warnings)
-			client.CloseIdleConnections()
-			report.Findings = append(report.Findings, audits...)
 			if ctx.Err() != nil {
 				err = ctx.Err()
 			} else {
@@ -151,7 +145,7 @@ func (b *RepositoryBrowser) Start(path string) error {
 		if err != nil {
 			slog.Error("repository scan failed", "path", path, "error", err)
 			b.job.Status = "failed"
-			b.job.Error = "Repository scan could not complete; check directory access, input limits and storage health"
+			b.job.Error = "Code analysis could not complete; check analyzer availability, folder access, input limits and storage health"
 		}
 	}()
 	return nil

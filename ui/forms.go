@@ -96,6 +96,9 @@ func (c *Root) Browse(directory string) {
 			}()
 		} else if job.Text("status") == "completed" && job.Text("started_at") != c.RepoResult {
 			c.RepoResult = job.Text("started_at")
+			c.CodeScan = "portal-local\x00local-repository:" + job.Text("path")
+			c.CodeFile, c.CodeQuery = "", ""
+			c.CodeOffset, c.CodeIssueOffset = 0, 0
 			c.Load()
 		}
 	})
@@ -124,13 +127,13 @@ func (c *Root) RepoStatus() string {
 	return job.Text("path") + ": " + job.Text("status") + " " + job.Text("error")
 }
 func (c *Root) RepositoryPanel() *PanelData {
-	p := panel("Directories", "", "Directory", "Detected repository", "Open", "Scan")
+	p := panel("Folders", "", "Folder", "Contents", "Open", "Analyze")
 	for _, d := range c.Repo.List("directories") {
 		kind := "Folder"
 		if d.Bool("repository") {
-			kind = "Repository / manifest found"
+			kind = "Project files detected"
 		}
-		run := action("Scan repository", func() { c.ScanRepository(d.Text("path")) })
+		run := action("Analyze folder", func() { c.ScanRepository(d.Text("path")) })
 		run.Disabled = c.RepoBusy || c.Repo.Obj("job").Text("status") == "scanning"
 		p.Rows = append(p.Rows, []Cell{text(d.Text("name")), text(kind), action("Open", func() { c.Browse(d.Text("path")) }), run})
 	}

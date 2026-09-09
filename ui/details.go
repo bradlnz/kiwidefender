@@ -27,6 +27,13 @@ func (c *Root) Providers() []Object {
 }
 func (c *Root) ShowFinding(f Object) {
 	m := &ModalData{Label: "Finding details", Title: f.Text("advisory"), Description: fallback(f.Text("title"), "Scanner-reported package vulnerability"), Finding: f, Status: f.Text("status")}
+	if f.Text("installed") == "working-tree" {
+		m.Label = "Code issue details"
+		m.Fields = [][2]string{{"Folder", f.Text("artifact")}, {"File / line", f.Text("target")}, {"Category", fallback(f.Text("category"), "security")}, {"Severity", f.Text("severity")}, {"Analyzer", f.Text("severity_source")}, {"Appliance", f.Text("appliance_id")}}
+		m.Evidence = pretty(Object{"rule": f["advisory"], "file_line": f["target"], "category": fallback(f.Text("category"), "security"), "message": f["title"]})
+		c.Modal = m
+		return
+	}
 	for _, field := range [][2]string{{"Appliance", "appliance_id"}, {"Package", "package"}, {"Installed version", "installed"}, {"Reported fixed version", "fixed"}, {"Artifact", "artifact"}, {"Target", "target"}, {"Severity", "severity"}, {"Severity source", "severity_source"}} {
 		m.Fields = append(m.Fields, [2]string{field[0], fallback(f.Text(field[1]), "Not reported")})
 	}

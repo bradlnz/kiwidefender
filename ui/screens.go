@@ -112,14 +112,14 @@ func (c *Root) fleet() {
 	c.Panels = append(c.Panels, p)
 }
 func (c *Root) inventory() {
+	if c.View == "code" {
+		c.codeAnalysis()
+		return
+	}
 	kind := "linux_host"
 	c.Title = "Track OS security patches."
 	c.Description = "Available repository updates, installed versions and advisory-reported fixes from Linux host scans. Updates are never installed automatically."
-	if c.View == "code" {
-		kind = "repository"
-		c.Title = "Inspect local repositories."
-		c.Description = "Dependency CVEs and static audit findings from linked working trees."
-	} else if c.View == "kubernetes" {
+	if c.View == "kubernetes" {
 		kind = "kubernetes_resource"
 		c.Title = "Explore your Kubernetes clusters."
 		c.Description = "Namespaced workload, image and configuration findings from cluster appliances."
@@ -140,9 +140,6 @@ func (c *Root) inventory() {
 	}
 	c.PackageScans = scans
 	title := "Host patch status"
-	if c.View == "code" {
-		title = "Linked repositories"
-	}
 	if c.View == "kubernetes" {
 		title = "Cluster resources"
 	}
@@ -158,13 +155,6 @@ func (c *Root) inventory() {
 		p.Hint = "Connect an appliance and check its scan coverage."
 	}
 	c.Panels = append(c.Panels, p)
-	if c.View == "code" {
-		p := panel("Link a local repository", "Browse and scan a checkout above, or add --repo-dir /absolute/path/to/repository to an appliance scanner.")
-		p.Code = "kiwidefender-scan --repository-report /absolute/path/to/repository"
-		p.Lines = []string{"Coverage: go.mod, npm lockfile v2/v3 and exactly pinned requirements.txt. Static audits check private-key headers, explicit root Dockerfile users and unpinned image bases. Git history and unsupported formats are outside this scan."}
-		c.Panels = append(c.Panels, p, c.findingsPanel("Repository findings", findings))
-		return
-	}
 	if c.View == "kubernetes" {
 		c.Notices = append(c.Notices, "Cluster scans cover accessible resources and supported image packages. Node filesystems and runtime activity require a node appliance. Missing coverage is not an all-clear.")
 		c.Panels = append(c.Panels, c.findingsPanel("Cluster findings", findings))
