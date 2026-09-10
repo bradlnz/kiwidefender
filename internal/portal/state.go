@@ -52,6 +52,7 @@ type Audit struct {
 	At     time.Time `json:"at"`
 	Action string    `json:"action"`
 	Object string    `json:"object"`
+	Actor  string    `json:"actor,omitempty"`
 }
 type state struct {
 	Version    int                  `json:"version"`
@@ -62,10 +63,10 @@ type state struct {
 	Appliances map[string]Appliance `json:"appliances,omitempty"`
 }
 type Store struct {
+	sqlMu       sync.Mutex
+	sql         *sqlSnapshot
 	mu          sync.RWMutex
 	writeMu     sync.Mutex // Serializes durable mutations; readers retain the last committed state.
-	indexMu     sync.Mutex
-	revision    uint64
 	dir         string
 	lock        *os.File
 	cipher      cipher.AEAD
@@ -176,10 +177,17 @@ func openStore(dir string, key []byte, db *couchDB) (*Store, error) {
 	if len(s.data.Records) > 50000 || len(s.data.Appliances) > 1024 {
 		return nil, errors.New("fleet state exceeds limits")
 	}
+	s.index = buildIndex(s.data, "")
 	success = true
 	return s, nil
 }
 func (s *Store) Close() error {
+	s.sqlMu.Lock()
+	if s.sql != nil {
+		s.sql.db.Close()
+		s.sql = nil
+	}
+	s.sqlMu.Unlock()
 	if s.db != nil {
 		s.db.client.CloseIdleConnections()
 	}
@@ -342,9 +350,7 @@ func (s *Store) recordLocked(action, object string) error {
 	if err := s.saveState(next); err != nil {
 		return err
 	}
-	s.data = next
-	s.index = nil
-	s.revision++
+	s.data = next // Audit-only updates do not change searchable documents.
 	return nil
 }
 func (s *Store) Record(action, object string) error {

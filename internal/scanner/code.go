@@ -14,6 +14,21 @@ import (
 	"time"
 )
 
+type CodeSnippet struct {
+	StartLine int    `json:"start_line"`
+	Text      string `json:"text"`
+}
+
+func ValidateCodeSnippet(snippet *CodeSnippet) error {
+	if snippet == nil {
+		return nil
+	}
+	if snippet.StartLine < 1 || snippet.StartLine > 4000000 || len(snippet.Text) > 8192 || strings.Count(snippet.Text, "\n") > 8 || strings.ContainsAny(snippet.Text, "\x00\x1b") {
+		return errors.New("invalid code snippet")
+	}
+	return nil
+}
+
 type CodeFile struct {
 	Path     string `json:"path"`
 	Language string `json:"language"`

@@ -123,6 +123,7 @@ func buildIndex(snapshot state, kind string) *SearchIndex {
 				if status, ok := snapshot.Triage[f.ID]; ok {
 					f.Status = status
 				}
+				f.Snippet = nil // Source context belongs to the on-demand detail endpoint.
 				b, _ := json.Marshal(f)
 				x.add(Document{f.ID, "finding", scan.ApplianceID, scan.Tags, scan.ScannedAt, scan.ReceivedAt, b})
 			}
@@ -131,30 +132,21 @@ func buildIndex(snapshot state, kind string) *SearchIndex {
 	return x
 }
 
-// Published states and indexes are immutable. Build/search outside the data lock
-// so slow indexing cannot block authentication or telemetry ingestion.
-func (s *Store) searchIndex(kind string) *SearchIndex {
-	if kind != "" {
-		s.mu.RLock()
-		snapshot := s.data
-		s.mu.RUnlock()
-		return buildIndex(snapshot, kind)
-	}
-	s.indexMu.Lock()
-	defer s.indexMu.Unlock()
+// Readers only consume a prepared immutable index. Store startup and ingestion
+// prepare replacements before publishing them alongside the corresponding state.
+func (s *Store) searchIndex(_ string) *SearchIndex {
 	s.mu.RLock()
-	x, snapshot, revision := s.index, s.data, s.revision
-	s.mu.RUnlock()
-	if x != nil {
-		return x
-	}
-	x = buildIndex(snapshot, "")
-	s.mu.Lock()
-	if s.revision == revision {
-		s.index = x
-	}
+	defer s.mu.RUnlock()
+	return s.index
+}
+
+// Caller holds writeMu and mu. Keep the last completed results readable while
+// the scan/ingestion job prepares its replacement; publish both atomically.
+func (s *Store) publishState(next state) {
 	s.mu.Unlock()
-	return x
+	x := buildIndex(next, "")
+	s.mu.Lock()
+	s.data, s.index = next, x
 }
 
 type SearchResult struct {
@@ -287,7 +279,7 @@ func retained(records []Document, now time.Time) []Document {
 		counts := map[string]int{}
 		for i := len(out) - 1; i >= 0; i-- {
 			d := out[i]
-			if (d.Kind == "agent.call" || d.Kind == "os.package.changed") && counts[d.Kind] < 1000 {
+			if (d.Kind == "agent.call" || d.Kind == "exception" || d.Kind == "os.package.changed" || d.Kind == "security.indicator") && counts[d.Kind] < 1000 {
 				keep[d.ID] = true
 				counts[d.Kind]++
 			}
@@ -347,9 +339,7 @@ func (s *Store) commitFleet(next state) error {
 	if err := s.saveState(next); err != nil {
 		return err
 	}
-	s.data = next
-	s.index = nil
-	s.revision++
+	s.publishState(next)
 	return nil
 }
 func (s *Store) Appliances() []Appliance {

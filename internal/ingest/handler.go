@@ -242,16 +242,26 @@ func Validate(c model.Call, now time.Time) error {
 		return errors.New("span cannot parent itself")
 	}
 	switch c.Operation {
-	case "invoke_agent", "chat", "execute_tool", "mcp.request":
+	case "invoke_agent", "chat", "execute_tool", "mcp.request", "otel.span":
 	default:
 		return errors.New("unsupported operation")
+	}
+	if c.Operation == "otel.span" {
+		switch c.SpanKind {
+		case "unspecified", "internal", "server", "client", "producer", "consumer":
+		default:
+			return errors.New("invalid OpenTelemetry span kind")
+		}
+		if c.Service == "" {
+			return errors.New("missing OpenTelemetry service")
+		}
 	}
 	switch c.Status {
 	case "ok", "error", "cancelled":
 	default:
 		return errors.New("unsupported status")
 	}
-	for _, s := range []string{c.Name, c.Agent, c.Provider, c.Model, c.Tool, c.ErrorType, c.Process.BootID, c.Process.PIDNamespace} {
+	for _, s := range []string{c.Service, c.ServiceNamespace, c.SpanKind, c.Name, c.Agent, c.Provider, c.Model, c.Tool, c.ErrorType, c.Process.BootID, c.Process.PIDNamespace} {
 		if !safeLabel(s) {
 			return errors.New("invalid metadata label")
 		}

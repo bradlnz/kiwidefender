@@ -152,9 +152,9 @@ func roleAllows(role, method, path string) bool {
 		return false
 	}
 	switch method + " " + path {
-	case "GET /api/session", "GET /api/overview", "GET /api/search", "GET /api/packages", "POST /api/logout":
+	case "GET /api/session", "GET /api/overview", "GET /api/graph", "GET /api/code/snippet", "GET /api/observability/trace", "GET /api/observability/exception", "GET /api/search", "GET /api/packages", "POST /api/logout", "POST /api/query":
 		return true
-	case "GET /api/repositories", "POST /api/repositories/scan", "POST /api/findings/triage", "POST /api/findings/explain":
+	case "GET /api/repositories", "GET /api/repositories/jobs", "POST /api/repositories/scan", "POST /api/findings/triage", "POST /api/findings/explain":
 		return role != "viewer"
 	case "GET /api/users", "POST /api/users", "POST /api/providers", "POST /api/providers/test":
 		return role == "admin"

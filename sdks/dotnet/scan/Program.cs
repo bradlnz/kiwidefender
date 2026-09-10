@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Text.Json.Nodes;
 
 try
@@ -11,6 +12,7 @@ try
         .Where(p => !p.path.StartsWith("obj/") && !p.path.StartsWith("bin/"))
         .ToDictionary(p => p.full, p => new { p.path, language = "C#", lines = File.ReadLines(p.full).Count() });
     if (sources.Count > 20000) throw new InvalidOperationException("Source inventory exceeds portal limits");
+    var includeSnippets = Environment.GetEnvironmentVariable("KIWIDEFENDER_SCAN_SNIPPETS") == "true";
     var findings = new List<object>();
     var available = File.Exists(args[2]);
     var time = available ? File.GetLastWriteTimeUtc(args[2]) : DateTime.UtcNow;
@@ -36,20 +38,30 @@ try
                 var category = rule?["properties"]?["category"]?.GetValue<string>() ?? "";
                 var security = category.Equals("Security", StringComparison.OrdinalIgnoreCase);
                 var title = rule?["shortDescription"]?["text"]?.GetValue<string>() ?? "C# diagnostic " + id;
-                // Never export diagnostic message arguments/snippets: they can contain source literals.
+                // Diagnostic arguments can contain secrets; use the rule title instead.
+                var line = location?["region"]?["startLine"]?.GetValue<int>() ?? 1;
+                object? snippet = null;
+                if (includeSnippets && line > 0 && line <= file.lines)
+                {
+                    var start = Math.Max(1, line - 2);
+                    var context = File.ReadLines(full).Skip(start - 1).Take(5).Select(text =>
+                        Regex.IsMatch(text, @"password|secret|token|api.?key|private.?key", RegexOptions.IgnoreCase)
+                            ? "// [sensitive line redacted]" : text[..Math.Min(text.Length, 300)]);
+                    snippet = new { start_line = start, text = string.Join("\n", context).Replace("\0", "").Replace("\u001b", "") };
+                }
                 findings.Add(new { category = security ? "security" : "maintainability", advisory = id,
                     severity = security ? "MEDIUM" : "LOW", severity_source = "Roslyn configured static analysis",
                     package = args[4], installed = "working-tree", title = title[..Math.Min(title.Length, 512)],
-                    target = file.path + ":" + (location?["region"]?["startLine"]?.GetValue<int>() ?? 1) });
+                    target = file.path + ":" + line, snippet });
             }
         }
     }
     if (findings.Count > 5000) throw new InvalidOperationException("Findings exceed portal limits; report not truncated");
     var report = new { format = "kiwidefender.scan/v1", source = "kiwidefender_code", artifact_type = "repository",
-        artifact = "dotnet:" + args[4], scanner_version = "dotnet-sdk-0.1.0-preview.2", scanned_at = time,
+        artifact = "dotnet:" + args[4], scanner_version = "dotnet-sdk-0.1.0-preview.3", scanned_at = time,
         packages = 0, inventory = Array.Empty<object>(), coverage = available && sources.Count > 0 ? "partial" : "unavailable",
         tags = new { sdk = "dotnet", project = args[4] },
-        warnings = new[] { "Build-time C# compiler and configured .NET analyzer diagnostics only; project suppressions apply. No dependency vulnerability matching, runtime reachability or source contents are uploaded." },
+        warnings = new[] { "Build-time C# compiler and configured .NET analyzer diagnostics only; project suppressions apply. No dependency vulnerability matching or runtime reachability. Source context is included only when KIWIDEFENDER_SCAN_SNIPPETS=true." },
         findings, code = new { files = sources.Values.ToArray(), analyzers = new[] { new {
             name = "Roslyn / .NET analyzers", status = available ? "complete" : "unavailable",
             warning = available ? "Coverage follows this project's analyzer configuration and suppressions." : "Compiler SARIF unavailable; rebuild the project." } } } };

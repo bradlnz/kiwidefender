@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -96,6 +97,8 @@ func statClass(i int) string {
 }
 func (c *Root) PanelClass() string {
 	switch c.View {
+	case "observability":
+		return "screen-panels grid-two observability-panels"
 	case "overview", "processes", "containers", "calls":
 		return "screen-panels grid-two"
 	}
@@ -114,17 +117,18 @@ type Nav struct {
 	Admin     bool
 }
 
-var navigation = []Nav{{"overview", "Overview", false}, {"findings", "Findings", false}, {"index", "Fleet index", false}, {"code", "Code scans", false}, {"kubernetes", "Kubernetes", false}, {"patches", "OS patches", false}, {"processes", "Local processes", false}, {"containers", "Local containers", false}, {"calls", "Local agent calls", false}, {"integrations", "Integrations", false}, {"users", "Users", true}, {"audit", "Activity log", true}}
+var navigation = []Nav{{"overview", "Overview", false}, {"observability", "Observability", false}, {"findings", "Findings", false}, {"index", "Fleet index", false}, {"graph", "Dependency graph", false}, {"security", "Security events", false}, {"code", "Code scans", false}, {"kubernetes", "Kubernetes", false}, {"patches", "OS patches", false}, {"processes", "Local processes", false}, {"containers", "Local containers", false}, {"calls", "Local agent calls", false}, {"integrations", "Integrations", false}, {"users", "Users", true}, {"audit", "Activity log", true}}
 var severities = []string{"ALL", "CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN", "NONE"}
 var statuses = []string{"open", "investigating", "accepted_risk", "resolved"}
-var recordKinds = []string{"", "package", "scan", "scan.history", "scan.removed", "os.package.changed", "finding", "process.observed", "process.sample", "process.disappeared", "docker.sample", "docker.event", "agent.call"}
+var recordKinds = []string{"", "package", "scan", "scan.history", "scan.removed", "os.package.changed", "security.indicator", "finding", "process.observed", "process.sample", "process.disappeared", "docker.sample", "docker.event", "agent.call"}
 
 func kindLabel(v string) string { return fallback(v, "All record types") }
 
 type Cell struct {
-	Text, Sub, Class string
-	Action           func()
-	Disabled         bool
+	Text, Sub, Class, Icon string
+	Action                 func()
+	Disabled               bool
+	RowAction              bool
 }
 
 func text(v any) Cell {
@@ -133,9 +137,10 @@ func text(v any) Cell {
 	}
 	return Cell{Text: fmt.Sprint(v)}
 }
-func lines(a, b string) Cell             { return Cell{Text: a, Sub: b, Class: "ellipsis"} }
-func badge(v string) Cell                { return Cell{Text: v, Class: "pill " + strings.ToLower(v)} }
-func action(label string, f func()) Cell { return Cell{Text: label, Action: f} }
+func lines(a, b string) Cell              { return Cell{Text: a, Sub: b, Class: "ellipsis"} }
+func badge(v string) Cell                 { return Cell{Text: v, Class: "pill " + strings.ToLower(v)} }
+func action(label string, f func()) Cell  { return Cell{Text: label, Action: f} }
+func inspect(label string, f func()) Cell { return Cell{Text: label, Action: f, RowAction: true} }
 
 type GaugeData struct {
 	Label, Text string
@@ -150,15 +155,16 @@ func (g GaugeData) Open() {
 }
 
 type PanelData struct {
-	Title, Description, Empty, Hint, Code string
-	Lines                                 []string
-	Fields                                [][2]string
-	Headers                               []string
-	Rows                                  [][]Cell
-	Gauges                                []GaugeData
-	Offset, Limit, Total                  int
-	Previous, Next                        func()
-	Packages                              bool
+	Chart                                             *ChartData
+	Title, Description, Empty, Hint, Code, SnippetURL string
+	Lines                                             []string
+	Fields                                            [][2]string
+	Headers                                           []string
+	Rows                                              [][]Cell
+	Gauges                                            []GaugeData
+	Offset, Limit, Total                              int
+	Previous, Next                                    func()
+	Packages                                          bool
 }
 
 func (p *PanelData) PaginationText() string {
@@ -181,17 +187,25 @@ func panel(title, description string, headers ...string) *PanelData {
 }
 
 type Root struct {
+	KubeCluster, KubeNamespace, KubeKind, KubeQuery       string
+	KubeKinds                                             [][2]string
+	SourceFolders                                         map[string]bool
+	ExceptionQuery                                        string
+	ObsWindow, ObsAppliance                               string
 	Env                                                   vugu.EventEnv
+	SSO                                                   bool
 	Boot, Signed, Setup, AuthBusy, Loading, SearchBusy    bool
 	Mode, Username, Password, Confirm, Error, Toast, CSRF string
 	User, Data, Result                                    Object
 	View, Title, Description, ScreenError                 string
 	Query, Severity, Status, RecordKind, Appliance, Tag   string
-	Page, searchRequest, epoch                            int
+	Advanced                                              bool
+	Page, ResourcePage, searchRequest, epoch, loadRequest int
+	viewCache                                             map[string]Object
+	cancelLoad                                            context.CancelFunc
 	Stats                                                 [][3]string
 	Notices                                               []string
 	Panels                                                []*PanelData
-	PackageScans                                          []Object
 	PackageScan, PackageResult                            Object
 	PackageQuery                                          string
 	PackageOffset, packageRequest                         int
@@ -208,6 +222,10 @@ type Root struct {
 	CodeOffset, CodeIssueOffset                           int
 	Modal                                                 *ModalData
 	hashCallback                                          js.Func
+	keyCallback                                           js.Func
+	closeCallback                                         js.Func
+	queryCallback                                         js.Func
+	DetailOpener                                          js.Value
 }
 
 func (c *Root) Init(ctx vugu.InitCtx) {
@@ -218,17 +236,97 @@ func (c *Root) Init(ctx vugu.InitCtx) {
 	c.Status = "ALL"
 	c.UserRole = "viewer"
 	c.RepoPath = "."
+	c.ObsWindow = "1h"
 	c.hashCallback = js.FuncOf(func(this js.Value, args []js.Value) any { c.Env.Lock(); c.Route(); c.Env.UnlockRender(); return nil })
 	js.Global().Call("addEventListener", "hashchange", c.hashCallback)
+	c.keyCallback = js.FuncOf(func(this js.Value, args []js.Value) any {
+		if args[0].Get("key").String() != "Escape" {
+			return nil
+		}
+		c.Env.Lock()
+		defer c.Env.UnlockOnly()
+		if c.Modal != nil {
+			args[0].Call("preventDefault")
+			c.CloseDetail()
+		}
+		return nil
+	})
+	js.Global().Call("addEventListener", "keydown", c.keyCallback)
+	c.closeCallback = js.FuncOf(func(this js.Value, args []js.Value) any {
+		target := args[0].Get("target")
+		dialog := js.Global().Get("document").Call("getElementById", "detail")
+		if dialog.IsNull() || (dialog.Call("contains", target).Bool() && target.Call("closest", "#close-detail").IsNull()) {
+			return nil
+		}
+		c.Env.Lock()
+		defer c.Env.UnlockOnly()
+		c.CloseDetail()
+		return nil
+	})
+	// Capture dismisses the old pane before a table-row handler opens the next one.
+	js.Global().Call("addEventListener", "click", c.closeCallback, true)
+	c.queryCallback = js.FuncOf(func(this js.Value, args []js.Value) any {
+		event := args[0]
+		frame := js.Global().Get("document").Call("querySelector", "iframe.query-frame")
+		if frame.IsNull() || event.Get("origin").String() != js.Global().Get("location").Get("origin").String() || !event.Get("source").Equal(frame.Get("contentWindow")) {
+			return nil
+		}
+		data := event.Get("data")
+		if data.Type() != js.TypeObject || data.IsNull() {
+			return nil
+		}
+		c.Env.Lock()
+		if data.Get("type").String() == "kiwi-query-close" {
+			defer c.Env.UnlockOnly()
+			if c.Signed && c.View == "index" && c.Advanced {
+				c.CloseDetail()
+			}
+			return nil
+		}
+		defer c.Env.UnlockRender()
+		if !c.Signed || c.View != "index" || !c.Advanced {
+			return nil
+		}
+		switch data.Get("type").String() {
+		case "kiwi-query-json":
+			value, column := data.Get("value"), data.Get("column")
+			if value.Type() != js.TypeString || column.Type() != js.TypeString || len(value.String()) > 4<<20 || len(column.String()) > 1024 {
+				return nil
+			}
+			c.CloseDetail()
+			raw, title := value.String(), column.String()
+			c.prepareDetail("JSON data", func() {
+				var formatted bytes.Buffer
+				p := panel("JSON", "Query result value.")
+				if json.Indent(&formatted, []byte(raw), "", "  ") == nil {
+					p.Code = formatted.String()
+				} else {
+					p.Code = raw
+					p.Description = "This value is not valid JSON; showing the original text."
+				}
+				c.Modal = &ModalData{Label: "JSON data", Title: title, Panels: []*PanelData{p}}
+			})
+		}
+		return nil
+	})
+	js.Global().Call("addEventListener", "message", c.queryCallback)
 	c.Bootstrap()
 }
 func (c *Root) Destroy() {
+	js.Global().Call("removeEventListener", "message", c.queryCallback)
+	c.queryCallback.Release()
 	js.Global().Call("removeEventListener", "hashchange", c.hashCallback)
 	c.hashCallback.Release()
+	js.Global().Call("removeEventListener", "keydown", c.keyCallback)
+	c.keyCallback.Release()
+	js.Global().Call("removeEventListener", "click", c.closeCallback, true)
+	c.closeCallback.Release()
 }
-func (c *Root) request(path string, body any, done func(any, error)) {
+func (c *Root) request(path string, body any, done func(any, error)) context.CancelFunc {
+	ctx, cancel := context.WithCancel(context.Background())
 	token := c.CSRF
 	go func() {
+		defer cancel()
 		var result any
 		var reader io.Reader
 		if body != nil {
@@ -239,7 +337,7 @@ func (c *Root) request(path string, body any, done func(any, error)) {
 		if body != nil {
 			method = "POST"
 		}
-		req, err := http.NewRequest(method, "/api/"+path, reader)
+		req, err := http.NewRequestWithContext(ctx, method, "/api/"+path, reader)
 		code := 0
 		if err == nil {
 			req.Header.Set("js.fetch:credentials", "same-origin")
@@ -270,6 +368,7 @@ func (c *Root) request(path string, body any, done func(any, error)) {
 		}
 		done(result, err)
 	}()
+	return cancel
 }
 func object(v any) Object { m, _ := v.(map[string]any); return Object(m) }
 func (c *Root) Bootstrap() {
@@ -282,6 +381,7 @@ func (c *Root) Bootstrap() {
 		}
 		a := object(v)
 		c.Mode = a.Text("mode")
+		c.SSO = a.Bool("sso")
 		c.Setup = a.Bool("setup_required")
 		if c.Setup {
 			c.Boot = false
@@ -352,20 +452,24 @@ func (c *Root) signIn(v Object) {
 	c.Signed = true
 	c.Boot = false
 	c.Password = ""
+	c.viewCache = map[string]Object{}
 	c.Route()
-	c.Load()
 }
 func (c *Root) signOut() {
+	if c.cancelLoad != nil {
+		c.cancelLoad()
+	}
 	c.epoch++
 	c.Signed = false
 	c.Data = nil
+	c.viewCache = nil
+	c.loadRequest++
 	c.CSRF = ""
-	c.Modal = nil
+	c.CloseDetail()
 	c.Boot = false
 	c.Loading = false
 	c.SearchBusy = false
 	c.Panels = nil
-	c.PackageScans = nil
 	c.Accounts = nil
 	c.Result = nil
 	c.notify("")
@@ -422,6 +526,9 @@ func (c *Root) Connection() string {
 	if c.Data == nil {
 		return "Connecting"
 	}
+	if c.Data["telemetry"] == nil {
+		return "Workspace connected"
+	}
 	if c.Fresh() {
 		return "Telemetry connected"
 	}
@@ -432,8 +539,34 @@ func (c *Root) Fresh() bool {
 	at, e := time.Parse(time.RFC3339Nano, t.Text("last_event_at"))
 	return t.Bool("source_available") && e == nil && time.Since(at) < 2*time.Minute
 }
+
+// Close the browser pane before rebuilding the table and detail content.
+func (c *Root) CloseDetail() {
+	if c.Modal == nil {
+		return
+	}
+	c.Modal = nil
+	doc := js.Global().Get("document")
+	dialog := doc.Call("getElementById", "detail")
+	active := doc.Get("activeElement")
+	restoreFocus := !dialog.IsNull() && (dialog.Call("contains", active).Bool() || active.Get("tagName").String() == "BODY")
+	if !dialog.IsNull() && dialog.Get("open").Bool() {
+		dialog.Call("close")
+	}
+	if restoreFocus && !c.DetailOpener.IsUndefined() && !c.DetailOpener.IsNull() && c.DetailOpener.Get("isConnected").Bool() {
+		c.DetailOpener.Call("focus", map[string]interface{}{"preventScroll": true})
+	}
+	selected := doc.Call("querySelector", "[data-detail-selected]")
+	if !selected.IsNull() {
+		selected.Call("removeAttribute", "data-detail-selected")
+	}
+}
+
 func (c *Root) Navigate(v string) { js.Global().Get("location").Set("hash", v) }
 func (c *Root) Route() {
+	if c.cancelLoad != nil {
+		c.cancelLoad()
+	}
 	v := strings.TrimPrefix(js.Global().Get("location").Get("hash").String(), "#")
 	c.View = "overview"
 	for _, n := range navigation {
@@ -443,13 +576,23 @@ func (c *Root) Route() {
 	}
 	c.epoch++
 	c.Page = 0
+	c.ResourcePage = 0
 	c.Query = ""
 	c.Result = nil
 	c.SearchBusy = false
 	c.ScreenError = ""
-	c.Modal = nil
+	c.CloseDetail()
+	c.PackageScan, c.PackageResult = nil, nil
+	c.PackageBusy = false
+	c.loadRequest++
+	c.Loading = false
+	c.Data = c.viewCache[c.View]
 	c.Rebuild()
-	c.LoadView()
+	if c.Data == nil {
+		c.loadViewData()
+	} else {
+		c.LoadView()
+	}
 }
 func (c *Root) ViewName() string {
 	for _, n := range navigation {
@@ -472,21 +615,32 @@ func (c *Root) NavCurrent(v string) string {
 	return "false"
 }
 func (c *Root) Load() {
+	c.viewCache = map[string]Object{}
+	c.loadViewData()
+}
+func (c *Root) loadViewData() {
 	if c.Loading || !c.Signed {
 		return
 	}
 	c.Loading = true
-	c.request("overview", nil, func(v any, e error) {
-		c.Loading = false
-		if !c.Signed {
+	c.loadRequest++
+	request, view := c.loadRequest, c.View
+	path := "overview?view=" + url.QueryEscape(view)
+	if view == "observability" {
+		path += "&" + url.Values{"window": {c.ObsWindow}, "appliance": {c.ObsAppliance}}.Encode()
+	}
+	c.cancelLoad = c.request(path, nil, func(v any, e error) {
+		if request != c.loadRequest || !c.Signed {
 			return
 		}
+		c.Loading = false
 		if e != nil {
 			c.notify(e.Error())
 			c.ScreenError = e.Error()
 			return
 		}
 		c.Data = object(v)
+		c.viewCache[view] = c.Data
 		c.ScreenError = ""
 		c.Rebuild()
 		c.LoadView()
@@ -497,7 +651,7 @@ func (c *Root) LoadView() {
 		return
 	}
 	switch c.View {
-	case "findings", "index", "patches":
+	case "findings", "index", "patches", "security":
 		c.Search()
 	case "users":
 		if c.Admin() {
@@ -508,11 +662,16 @@ func (c *Root) LoadView() {
 			c.Browse(c.RepoPath)
 		}
 	}
-	if len(c.PackageScans) > 0 {
-		c.PackageScan = c.PackageScans[0]
-		c.PackageOffset = 0
-		c.PackageResult = nil
-		c.LoadPackages()
+	if c.PackageScan != nil {
+		id := c.PackageScan.Text("id")
+		c.PackageScan, c.PackageResult = nil, nil
+		for _, scan := range c.Data.List("scans") {
+			if scan.Text("id") == id {
+				c.PackageScan = scan
+				c.LoadPackages()
+				break
+			}
+		}
 	}
 }
 func (c *Root) SearchLabel() string {
@@ -548,6 +707,8 @@ func (c *Root) Search() {
 		if c.Status != "ALL" {
 			p.Set("status", c.Status)
 		}
+	case "security":
+		p.Set("kind", "security.indicator")
 	case "patches":
 		p = url.Values{"kind": {"os.package.changed"}, "limit": {"25"}}
 	default:
@@ -582,7 +743,7 @@ func (c *Root) paginate(p *PanelData, total int) {
 	p.Next = func() { c.Page++; c.pageChanged() }
 }
 func (c *Root) pageChanged() {
-	if c.View == "findings" || c.View == "index" {
+	if c.View == "findings" || c.View == "index" || c.View == "security" {
 		c.Search()
 	} else {
 		c.Rebuild()
@@ -594,7 +755,7 @@ func (c *Root) slice(a []Object) []Object {
 func (c *Root) findingRows(a []Object, compact bool) [][]Cell {
 	var rows [][]Cell
 	for _, f := range a {
-		review := action("Review →", func() { c.ShowFinding(f) })
+		review := inspect("Review →", func() { c.ShowFinding(f) })
 		if compact {
 			rows = append(rows, []Cell{lines(f.Text("advisory"), f.Text("package")), badge(f.Text("severity")), review})
 		} else {
@@ -616,7 +777,6 @@ func (c *Root) Rebuild() {
 	c.Panels = nil
 	c.Notices = nil
 	c.Stats = nil
-	c.PackageScans = nil
 	if c.Data == nil {
 		return
 	}
@@ -631,12 +791,19 @@ func (c *Root) Rebuild() {
 	switch c.View {
 	case "overview":
 		c.overview()
+	case "observability":
+		c.observability()
 	case "findings":
 		c.findings()
 	case "index":
 		c.fleet()
+	case "security":
+		c.security()
 	case "patches", "code", "kubernetes":
 		c.inventory()
+	case "graph":
+		c.Title = "Dependency graph"
+		c.Description = "Follow scanner evidence from appliances and projects to dependencies and findings."
 	case "integrations":
 		c.integrations()
 	case "users":

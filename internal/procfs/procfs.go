@@ -1,5 +1,6 @@
 // Package procfs reads Linux procfs without reading command lines, environments,
-// process memory, file contents or network payloads.
+// process memory or network payloads. Executable files are fingerprinted with
+// bounded reads; arbitrary application data and source files are not collected.
 package procfs
 
 import (
@@ -26,9 +27,11 @@ type Snapshot struct {
 }
 
 type Reader struct {
-	Root   string
-	BootID string
-	Hz     float64
+	Root      string
+	BootID    string
+	Hz        float64
+	codeMu    sync.Mutex
+	codeCache map[string]model.Executable
 }
 
 func New(root string) (*Reader, error) {
@@ -195,6 +198,7 @@ func (r *Reader) Read(pid int) (model.Process, error) {
 			}
 		}
 	}
+	p.Executable = r.executable(dir)
 	// Avoid attributing metadata from a reused PID to the old process.
 	check, err := os.ReadFile(filepath.Join(dir, "stat"))
 	if err != nil {

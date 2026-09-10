@@ -78,39 +78,47 @@ func validApplianceID(value string) bool {
 }
 
 func (h *Ingest) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	fail := problem
+	if r.URL.Path == "/v1/traces" || r.URL.Path == "/v1/logs" {
+		fail = func(w http.ResponseWriter, status int, message string) { otlpProblem(w, r, status, message) }
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	if r.Method != http.MethodPost || (r.URL.Path != "/v1/scans" && r.URL.Path != "/v1/events" && r.URL.Path != "/v1/heartbeat") {
-		problem(w, http.StatusNotFound, "not found")
+	if r.Method != http.MethodPost || (r.URL.Path != "/v1/scans" && r.URL.Path != "/v1/events" && r.URL.Path != "/v1/heartbeat" && r.URL.Path != "/v1/traces" && r.URL.Path != "/v1/logs") {
+		fail(w, http.StatusNotFound, "not found")
 		return
 	}
 	select {
 	case h.slots <- struct{}{}:
 		defer func() { <-h.slots }()
 	default:
-		problem(w, http.StatusServiceUnavailable, "index busy")
+		fail(w, http.StatusServiceUnavailable, "index busy")
 		return
 	}
 	if !h.rate.allow(600, time.Minute) {
 		w.Header().Set("Retry-After", "60")
-		problem(w, http.StatusTooManyRequests, "ingestion rate exceeded")
+		fail(w, http.StatusTooManyRequests, "ingestion rate exceeded")
 		return
 	}
 	header := r.Header.Get("Authorization")
 	if !strings.HasPrefix(header, "Bearer ") || strings.Contains(header[7:], " ") {
-		problem(w, http.StatusUnauthorized, "invalid appliance credential")
+		fail(w, http.StatusUnauthorized, "invalid appliance credential")
 		return
 	}
 	h.mu.RLock()
 	id, ok := h.tokens[sha256.Sum256([]byte(header[7:]))]
 	h.mu.RUnlock()
 	if !ok {
-		problem(w, http.StatusUnauthorized, "invalid appliance credential")
+		fail(w, http.StatusUnauthorized, "invalid appliance credential")
+		return
+	}
+	if r.URL.Path == "/v1/traces" || r.URL.Path == "/v1/logs" {
+		h.serveOTLP(w, r, id)
 		return
 	}
 	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || media != "application/json" || r.Header.Get("Content-Encoding") != "" {
-		problem(w, http.StatusUnsupportedMediaType, "use uncompressed application/json")
+		fail(w, http.StatusUnsupportedMediaType, "use uncompressed application/json")
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
@@ -118,9 +126,9 @@ func (h *Ingest) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var large *http.MaxBytesError
 		if errors.As(err, &large) {
-			problem(w, http.StatusRequestEntityTooLarge, "report exceeds limit")
+			fail(w, http.StatusRequestEntityTooLarge, "report exceeds limit")
 		} else {
-			problem(w, http.StatusBadRequest, "cannot read report")
+			fail(w, http.StatusBadRequest, "cannot read report")
 		}
 		return
 	}
@@ -131,7 +139,7 @@ func (h *Ingest) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			err = h.store.Heartbeat(b, id)
 		}
 		if err != nil {
-			problem(w, http.StatusUnprocessableEntity, err.Error())
+			fail(w, http.StatusUnprocessableEntity, err.Error())
 			return
 		}
 		jsonResponse(w, 200, map[string]bool{"accepted": true})
@@ -139,7 +147,7 @@ func (h *Ingest) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	scan, err := ParseReport(b, id)
 	if err != nil {
-		problem(w, http.StatusBadRequest, err.Error())
+		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	changed, err := h.store.ApplyScan(scan)
@@ -148,7 +156,7 @@ func (h *Ingest) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		problem(w, http.StatusUnprocessableEntity, err.Error())
+		fail(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
 	jsonResponse(w, http.StatusOK, map[string]any{"accepted": true, "changed": changed})

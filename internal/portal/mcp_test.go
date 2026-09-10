@@ -37,6 +37,13 @@ func TestMCPOAuthAndReadOnlyTools(t *testing.T) {
 		token := r.Form.Get("token")
 		claims := map[string]any{"active": true, "sub": "subject-reader", "iss": issuer, "aud": []string{"https://security.example/mcp"}, "exp": time.Now().Add(time.Hour).Unix(), "scope": mcpScope}
 		switch token {
+		case "writer":
+			claims["sub"] = "subject-owner"
+			claims["scope"] = mcpScope + " " + mcpWriteScope
+		case "owner-read":
+			claims["sub"] = "subject-owner"
+		case "viewer-write":
+			claims["scope"] = mcpScope + " " + mcpWriteScope
 		case "expired":
 			claims["exp"] = 1
 		case "wrong-audience":
@@ -57,7 +64,7 @@ func TestMCPOAuthAndReadOnlyTools(t *testing.T) {
 	}))
 	defer provider.Close()
 	path := filepath.Join(t.TempDir(), "mcp.json")
-	config := map[string]any{"resource": "https://security.example/mcp", "issuer": issuer, "introspection_endpoint": provider.URL, "client_id": "resource", "client_secret": "test-secret", "subjects": map[string]string{"subject-reader": "reader"}}
+	config := map[string]any{"resource": "https://security.example/mcp", "issuer": issuer, "introspection_endpoint": provider.URL, "client_id": "resource", "client_secret": "test-secret", "subjects": map[string]string{"subject-reader": "reader", "subject-owner": "owner"}}
 	b, _ := json.Marshal(config)
 	os.WriteFile(path, b, 0600)
 	m, err := NewMCP(s, path)
@@ -112,6 +119,23 @@ func TestMCPOAuthAndReadOnlyTools(t *testing.T) {
 	}
 	if w := call("valid", "/mcp", strings.Replace(request, `"kind":"finding"`, `"limit":101`, 1), ""); !strings.Contains(w.Body.String(), `"isError":true`) {
 		t.Fatal("unbounded page accepted")
+	}
+	findings, _, _ := s.Findings()
+	writeRequest := `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"triage_finding","arguments":{"id":"` + findings[0].ID + `","status":"investigating"}}}`
+	for _, token := range []string{"valid", "owner-read", "viewer-write"} {
+		if w := call(token, "/mcp", writeRequest, ""); !strings.Contains(w.Body.String(), `"isError":true`) {
+			t.Fatal("unauthorized write", token, w.Body.String())
+		}
+	}
+	if w := call("writer", "/mcp", writeRequest, ""); strings.Contains(w.Body.String(), `"isError":true`) || !strings.Contains(w.Body.String(), `"saved":true`) {
+		t.Fatal(w.Body.String())
+	}
+	findings, _, audit := s.Findings()
+	if findings[0].Status != "investigating" || audit[len(audit)-1].Actor != "owner" {
+		t.Fatal("write/audit missing")
+	}
+	if w := call("valid", "/mcp", `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"running_code","arguments":{"limit":101}}}`, ""); !strings.Contains(w.Body.String(), `"isError":true`) {
+		t.Fatal("unbounded runtime query")
 	}
 	if err := s.SaveUser(User{Username: "reader", Role: "viewer", Disabled: true}, ""); err != nil {
 		t.Fatal(err)

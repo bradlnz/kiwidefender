@@ -1,0 +1,9 @@
+{
+  "name": "kiwidefender-node-demo-api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {"start": "node server.mjs"},
+  "engines": {"node": "^22.0.0 || ^24.0.0"},
+  "dependencies": {"@kiwidefender/node": "file:vendor/kiwidefender-node-0.1.0-preview.1.tgz"}
+}

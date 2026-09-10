@@ -1,0 +1,21 @@
+[Unit]
+Description=KiwiDefender Python SDK demo API
+After=network-online.target
+[Service]
+User=kiwidefender
+Group=kiwidefender
+WorkingDirectory=/opt/kiwidefender-sdk/python
+Environment=HOST=10.10.0.31 PORT=8085 PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/kiwidefender-sdk/python/.venv/bin/python /opt/kiwidefender-sdk/python/server.py
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+CapabilityBoundingSet=
+MemoryMax=96M
+TasksMax=16
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,103 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kiwidefender-ingress
+  namespace: kiwidefender
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: kiwidefender-ingress-reader
+  namespace: kube-system
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "pods/log"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: kiwidefender-ingress-reader
+  namespace: kube-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: kiwidefender-ingress-reader
+subjects:
+  - kind: ServiceAccount
+    name: kiwidefender-ingress
+    namespace: kiwidefender
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: kiwidefender-ingress-state
+  namespace: kiwidefender
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kiwidefender-ingress
+  namespace: kiwidefender
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: kiwidefender-ingress
+  template:
+    metadata:
+      labels:
+        app: kiwidefender-ingress
+    spec:
+      serviceAccountName: kiwidefender-ingress
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: watcher
+          image: kiwidefender-watch:runtime-20260910
+          imagePullPolicy: IfNotPresent
+          args:
+            - --source=traefik
+            - --index-url=https://10.10.0.30:4330
+            - --token-file=/credentials/token
+            - --ca-file=/credentials/ca.crt
+            - --spool-dir=/state/spool
+          resources:
+            requests:
+              cpu: 20m
+              memory: 32Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: state
+              mountPath: /state
+            - name: credentials
+              mountPath: /credentials
+              readOnly: true
+      volumes:
+        - name: state
+          persistentVolumeClaim:
+            claimName: kiwidefender-ingress-state
+        - name: credentials
+          secret:
+            secretName: kiwidefender-ingress-credentials
+            defaultMode: 0440

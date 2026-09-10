@@ -55,7 +55,7 @@ fields retain an existing password. User responses never contain password hashes
 Passwords use random 16-byte salts and PBKDF2-HMAC-SHA256 with 600,000 iterations,
 using [Go's standard implementation](https://pkg.go.dev/crypto/pbkdf2) and the
 [OWASP PBKDF2 work factor](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#pbkdf2).
-The source baseline is Go 1.25; use the project's supported patched toolchain.
+The source baseline is Go 1.26; use the project's supported patched toolchain.
 
 Local mode still uses HttpOnly/SameSite cookies, strict Host/origin checks and CSRF
 protection. It accepts only loopback connections and treats local access as admin

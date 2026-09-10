@@ -84,3 +84,68 @@ func TestPortalRepositoryBrowseScanAndConfinement(t *testing.T) {
 		t.Fatal("missing package response")
 	}
 }
+
+func TestRepositoryQueueAndRecovery(t *testing.T) {
+	s := testServer(t)
+	dir := t.TempDir()
+	for _, name := range []string{"one", "two"} {
+		if err := os.Mkdir(filepath.Join(dir, name), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name, "Dockerfile"), []byte("FROM scratch\nUSER root\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.ConfigureRepositories(dir); err != nil {
+		t.Fatal(err)
+	}
+	b := s.repositories
+	// Hold the worker so duplicate rejection and queued recovery are deterministic.
+	b.running = true
+	if err := b.Start("one"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Start("one"); err == nil {
+		t.Fatal("duplicate pending job accepted")
+	}
+	if err := b.Start("two"); err != nil {
+		t.Fatal(err)
+	}
+	if jobs := b.Jobs(); len(jobs) != 2 || jobs[0].Status != "queued" || jobs[0].ID == jobs[1].ID {
+		t.Fatal(jobs)
+	}
+	b.Close()
+	if err := s.ConfigureRepositories(dir); err != nil {
+		t.Fatal(err)
+	}
+	b = s.repositories
+	defer b.Close()
+	for _, job := range b.Jobs() {
+		if job.Status != "failed" || job.Error == "" {
+			t.Fatal("interrupted job not reported", job)
+		}
+	}
+	if err := b.Start("one"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Start("two"); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		jobs := b.Jobs()
+		if len(jobs) == 4 && jobs[2].Status == "completed" && jobs[3].Status == "completed" {
+			if jobs[3].Started.Before(jobs[2].Finished) || jobs[2].ScanID == "" || jobs[3].ScanID == "" {
+				t.Fatal("jobs did not run serially", jobs)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("queue did not drain", jobs)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if roleAllows("viewer", "GET", "/api/repositories/jobs") {
+		t.Fatal("viewer can read local job paths")
+	}
+}

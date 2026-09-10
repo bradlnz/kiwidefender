@@ -28,16 +28,17 @@ type Package struct {
 }
 
 type Finding struct {
-	Category       string `json:"category,omitempty"`
-	Advisory       string `json:"advisory"`
-	Severity       string `json:"severity"`
-	SeveritySource string `json:"severity_source"`
-	Package        string `json:"package"`
-	Installed      string `json:"installed"`
-	Fixed          string `json:"fixed,omitempty"`
-	Title          string `json:"title"`
-	URL            string `json:"url,omitempty"`
-	Target         string `json:"target"`
+	Snippet        *CodeSnippet `json:"snippet,omitempty"`
+	Category       string       `json:"category,omitempty"`
+	Advisory       string       `json:"advisory"`
+	Severity       string       `json:"severity"`
+	SeveritySource string       `json:"severity_source"`
+	Package        string       `json:"package"`
+	Installed      string       `json:"installed"`
+	Fixed          string       `json:"fixed,omitempty"`
+	Title          string       `json:"title"`
+	URL            string       `json:"url,omitempty"`
+	Target         string       `json:"target"`
 }
 
 type Report struct {

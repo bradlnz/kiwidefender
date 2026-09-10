@@ -107,8 +107,23 @@ ssh -N -L 127.0.0.1:4320:127.0.0.1:4320 operator@central-linux-host
 
 Replace the host/account, keep the SSH session running and open
 `http://127.0.0.1:4320` locally. Use the same port at both ends because the portal
-validates the browser Host and Origin. Do not publish or reverse-proxy its browser
-listener. This tunnel is operator access; remote appliances use HTTPS port 4330.
+validates the browser Host and Origin. This tunnel is operator access; remote
+appliances use HTTPS port 4330.
+
+### Authenticated LAN browser access
+
+Create the first administrator using the loopback listener before enabling LAN
+access. Retain the existing state, CouchDB and key flags, and configure a concrete
+LAN address with `--listen=10.10.0.30:4320 --auth-mode=users
+--tls-cert=/private/portal.crt --tls-key=/private/portal.key`.
+Open `https://10.10.0.30:4320`; the certificate must cover that address and be
+trusted by the browser. Non-loopback listeners require both TLS and users mode.
+
+If a firewall forwards a different address to this listener, also set the exact
+browser origin, for example `--public-origin=https://192.168.1.2:4320`, and include
+that address in the certificate. Origins require a literal IP and explicit port.
+Restrict the port forward to the intended LAN. Host, Origin, CSRF and account
+checks remain enforced; first-user setup and token-free local mode remain local.
 
 ## Connect a Linux appliance
 
