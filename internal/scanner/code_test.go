@@ -132,3 +132,18 @@ func TestCodeCleanGoFolder(t *testing.T) {
 		t.Fatal("clean Go folder must accept Revive null output without snapshot path issues", report, err)
 	}
 }
+
+func TestDotnetBuildReportInventory(t *testing.T) {
+	code := &CodeAnalysis{Files: []CodeFile{{Path: "Security/Guard.cs", Language: "C#", Lines: 12}}, Analyzers: []CodeAnalyzer{{Name: "Roslyn / .NET analyzers", Status: "complete"}}}
+	if err := ValidateCodeAnalysis(code); err != nil {
+		t.Fatal(err)
+	}
+	code.Files[0].Path = "../Guard.cs"
+	if ValidateCodeAnalysis(code) == nil {
+		t.Fatal("escaped C# path accepted")
+	}
+	code.Files[0].Path = "Guard.py"
+	if ValidateCodeAnalysis(code) == nil {
+		t.Fatal("mismatched C# extension accepted")
+	}
+}

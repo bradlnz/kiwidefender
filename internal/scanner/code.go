@@ -71,6 +71,8 @@ func AnalyzeCode(ctx context.Context, root *os.Root, artifact, version string) (
 
 func codeLanguage(path string) string {
 	switch filepath.Ext(path) {
+	case ".cs":
+		return "C#"
 	case ".go":
 		return "Go"
 	case ".py":
@@ -86,7 +88,7 @@ func codeLanguage(path string) string {
 }
 
 func ValidateCodeAnalysis(code *CodeAnalysis) error {
-	if len(code.Files) > 20000 || len(code.Analyzers) > 5 {
+	if len(code.Files) > 20000 || len(code.Analyzers) > 6 {
 		return errors.New("source analysis exceeds limits")
 	}
 	seen := map[string]bool{}
@@ -111,6 +113,9 @@ func analyzeCode(ctx context.Context, dir string, sources map[string]int, code *
 	languages := map[string]bool{}
 	for _, f := range code.Files {
 		languages[f.Language] = true
+	}
+	if languages["C#"] {
+		code.Analyzers = append(code.Analyzers, CodeAnalyzer{Name: "Roslyn / .NET analyzers", Status: "unavailable", Warning: "C# analysis requires a build-time report from the KiwiDefender .NET SDK; the folder scanner does not execute project builds"})
 	}
 	for _, spec := range []struct {
 		name    string
