@@ -123,6 +123,7 @@ func buildIndex(snapshot state, kind string) *SearchIndex {
 				if status, ok := snapshot.Triage[f.ID]; ok {
 					f.Status = status
 				}
+				f.Snippet = nil // Source context is excluded from the search index.
 				b, _ := json.Marshal(f)
 				x.add(Document{f.ID, "finding", scan.ApplianceID, scan.Tags, scan.ScannedAt, scan.ReceivedAt, b})
 			}

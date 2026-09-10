@@ -6,7 +6,7 @@ this checkout; the package has not been published to nuget.org:
 ```sh
 dotnet pack sdks/dotnet/KiwiDefender.csproj -c Release -o dist/nuget
 # Run in the consuming project, using the absolute path to this checkout's feed:
-dotnet add package KiwiDefender --version 0.1.0-preview.1 --source /path/to/kiwidefender/dist/nuget
+dotnet add package KiwiDefender --version 0.1.0-preview.3 --source /path/to/kiwidefender/dist/nuget
 ```
 
 ```csharp
@@ -50,3 +50,41 @@ runner; the package itself targets .NET 8):
 ```sh
 dotnet run --project sdks/dotnet/tests/Conformance.csproj
 ```
+
+## Automatic C# scans
+
+Installing the package enables compiler/.NET analyzers during normal `dotnet build`
+and `dotnet publish`. The build writes `kiwidefender.scan.json`, includes it in
+publish output, and generates a startup hook that reports it asynchronously.
+No source tree or analysis engine is required in the deployed application.
+
+Configure reporting once, independently of runtime enforcement policy:
+
+- `KIWIDEFENDER_SCAN_ENDPOINT`: HTTPS ingest URL ending in `/v1/scans`.
+- `KIWIDEFENDER_SCAN_TOKEN_FILE`: private file containing a dedicated ingest token.
+- `KIWIDEFENDER_SCAN_CA_FILE`: optional PEM trust root for private CA deployments.
+
+With credentials available during the build, the report uploads immediately.
+With credentials mounted in the application, startup uploads the bundled report
+in a background task, retrying twice at 30-second intervals. Failure leaves the
+report on disk and does not stop the application. Configure the same identity
+across replicas: identical build reports are safe to submit repeatedly.
+Never bake the token into the package, image, report, or command line.
+
+The report includes relative C# filenames, line counts and diagnostic rule titles,
+excluding source by default and always omitting diagnostic arguments. It describes
+configured Roslyn/.NET rules, including project suppressions, as partial coverage;
+it does not claim dependency-vulnerability matching or runtime reachability.
+Linked source outside the project and generated source are excluded. Incremental
+builds retain the compiler report's original time; use `dotnet build -t:Rebuild`
+for fresh analysis. Analysis is per project, not every project in a repository.
+
+Use `-p:KiwiDefenderScan=false` to opt out at build time, or omit the reporting
+endpoint to retain reports locally. `AnalysisMode` defaults to `All` unless the
+project sets it; compiler SARIF output is directed to `obj/.../kiwidefender.sarif`.
+The portal must support C# build report ingestion.
+
+Run `bash sdks/dotnet/tests/scan.sh` with .NET 10 to verify automatic scanning,
+a known security diagnostic, metadata-only reporting, incremental builds and opt-out.
+
+Set `KIWIDEFENDER_SCAN_SNIPPETS=true` during the build to include up to five source lines per finding (300 characters per line). Lines mentioning common credential names are redacted; this is not a complete secret detector. Enable only for source you intend to share with portal readers. Snippets are loaded on demand in finding details and are excluded from AI explanation payloads.

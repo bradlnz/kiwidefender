@@ -15,22 +15,23 @@ import (
 )
 
 type Finding struct {
-	Category       string            `json:"category,omitempty"`
-	ID             string            `json:"id"`
-	Advisory       string            `json:"advisory"`
-	Severity       string            `json:"severity"`
-	SeveritySource string            `json:"severity_source"`
-	Package        string            `json:"package"`
-	PackagePath    string            `json:"package_path,omitempty"`
-	Installed      string            `json:"installed"`
-	Fixed          string            `json:"fixed,omitempty"`
-	Title          string            `json:"title"`
-	URL            string            `json:"url,omitempty"`
-	Target         string            `json:"target"`
-	Artifact       string            `json:"artifact"`
-	ApplianceID    string            `json:"appliance_id"`
-	Tags           map[string]string `json:"tags,omitempty"`
-	Status         string            `json:"status"`
+	Snippet        *scanner.CodeSnippet `json:"snippet,omitempty"`
+	Category       string               `json:"category,omitempty"`
+	ID             string               `json:"id"`
+	Advisory       string               `json:"advisory"`
+	Severity       string               `json:"severity"`
+	SeveritySource string               `json:"severity_source"`
+	Package        string               `json:"package"`
+	PackagePath    string               `json:"package_path,omitempty"`
+	Installed      string               `json:"installed"`
+	Fixed          string               `json:"fixed,omitempty"`
+	Title          string               `json:"title"`
+	URL            string               `json:"url,omitempty"`
+	Target         string               `json:"target"`
+	Artifact       string               `json:"artifact"`
+	ApplianceID    string               `json:"appliance_id"`
+	Tags           map[string]string    `json:"tags,omitempty"`
+	Status         string               `json:"status"`
 }
 type Scan struct {
 	Code           *scanner.CodeAnalysis `json:"code,omitempty"`
@@ -115,6 +116,9 @@ func ParseReport(b []byte, applianceID string) (Scan, error) {
 	seen := map[string]bool{}
 	findings := scan.Findings[:0]
 	for _, f := range scan.Findings {
+		if scanner.ValidateCodeSnippet(f.Snippet) != nil || (f.Snippet != nil && (scan.ArtifactType != "repository" || f.Installed != "working-tree")) {
+			return fail()
+		}
 		if f.Category != "" && f.Category != "security" && f.Category != "reliability" && f.Category != "maintainability" {
 			return fail()
 		}
@@ -279,6 +283,7 @@ func (s *Store) Findings() ([]Finding, []Scan, []Audit) {
 			if value, ok := s.data.Triage[f.ID]; ok {
 				f.Status = value
 			}
+			f.Snippet = nil // Source context is excluded from bulk finding responses.
 			out = append(out, f)
 		}
 		// Scan summaries do not double the finding payload.

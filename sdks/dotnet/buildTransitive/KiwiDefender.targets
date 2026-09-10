@@ -1,0 +1,20 @@
+<Project>
+  <Target Name="KiwiDefenderPrepareScan" BeforeTargets="CoreCompile" Condition="'$(KiwiDefenderScan)' != 'false' and '$(DesignTimeBuild)' != 'true' and '$(Language)' == 'C#'">
+    <PropertyGroup>
+      <KiwiDefenderSarif>$(IntermediateOutputPath)kiwidefender.sarif</KiwiDefenderSarif>
+      <ErrorLog>$(KiwiDefenderSarif),version=2.1</ErrorLog>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(IntermediateOutputPath)KiwiDefender.Startup.g.cs" Lines="namespace KiwiDefenderGenerated { internal static class Startup { [System.Runtime.CompilerServices.ModuleInitializer] internal static void Initialize() =&gt; global::KiwiDefender.ScanReporter.Start()%3B } }" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup><Compile Include="$(IntermediateOutputPath)KiwiDefender.Startup.g.cs" /></ItemGroup>
+    <WriteLinesToFile File="$(IntermediateOutputPath)kiwidefender.sources" Lines="@(Compile->'%(FullPath)')" Overwrite="true" />
+  </Target>
+  <Target Name="KiwiDefenderReportScan" AfterTargets="Build" Condition="'$(KiwiDefenderScan)' != 'false' and '$(DesignTimeBuild)' != 'true' and '$(Language)' == 'C#' and Exists('$(IntermediateOutputPath)kiwidefender.sources')">
+    <Exec Command="dotnet &quot;$(MSBuildThisFileDirectory)../tools/net8.0/KiwiDefender.Scan.dll&quot; &quot;$(MSBuildProjectDirectory)&quot; &quot;$(IntermediateOutputPath)kiwidefender.sources&quot; &quot;$(IntermediateOutputPath)kiwidefender.sarif&quot; &quot;$(TargetDir)kiwidefender.scan.json&quot; &quot;$(MSBuildProjectName)&quot;" IgnoreExitCode="true">
+      <Output TaskParameter="ExitCode" PropertyName="KiwiDefenderScanExitCode" />
+    </Exec>
+    <Warning Condition="'$(KiwiDefenderScanExitCode)' != '0'" Text="KiwiDefender scan/report delivery failed. Inspect the build output; retained reports can be retried with dotnet build." />
+  </Target>
+  <Target Name="KiwiDefenderPublishReport" AfterTargets="ComputeFilesToPublish" Condition="'$(KiwiDefenderScan)' != 'false' and Exists('$(TargetDir)kiwidefender.scan.json')">
+    <ItemGroup><ResolvedFileToPublish Include="$(TargetDir)kiwidefender.scan.json" RelativePath="kiwidefender.scan.json" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
+  </Target>
+</Project>
