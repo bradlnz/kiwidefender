@@ -6,7 +6,7 @@ this checkout; the package has not been published to nuget.org:
 ```sh
 dotnet pack sdks/dotnet/KiwiDefender.csproj -c Release -o dist/nuget
 # Run in the consuming project, using the absolute path to this checkout's feed:
-dotnet add package KiwiDefender --version 0.1.0-preview.2 --source /path/to/kiwidefender/dist/nuget
+dotnet add package KiwiDefender --version 0.1.0-preview.3 --source /path/to/kiwidefender/dist/nuget
 ```
 
 ```csharp
@@ -72,7 +72,7 @@ across replicas: identical build reports are safe to submit repeatedly.
 Never bake the token into the package, image, report, or command line.
 
 The report includes relative C# filenames, line counts and diagnostic rule titles,
-not source snippets, diagnostic arguments, tokens or raw source. It describes
+excluding source by default and always omitting diagnostic arguments. It describes
 configured Roslyn/.NET rules, including project suppressions, as partial coverage;
 it does not claim dependency-vulnerability matching or runtime reachability.
 Linked source outside the project and generated source are excluded. Incremental
@@ -86,3 +86,5 @@ The portal must support C# build report ingestion.
 
 Run `bash sdks/dotnet/tests/scan.sh` with .NET 10 to verify automatic scanning,
 a known security diagnostic, metadata-only reporting, incremental builds and opt-out.
+
+Set `KIWIDEFENDER_SCAN_SNIPPETS=true` during the build to include up to five source lines per finding (300 characters per line). Lines mentioning common credential names are redacted; this is not a complete secret detector. Enable only for source you intend to share with portal readers. Snippets are loaded on demand in finding details and are excluded from AI explanation payloads.
