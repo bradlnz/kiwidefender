@@ -1,0 +1,8 @@
+<Project>
+  <PropertyGroup Condition="'$(KiwiDefenderScan)' != 'false'">
+    <EnableNETAnalyzers>true</EnableNETAnalyzers>
+    <RunAnalyzersDuringBuild>true</RunAnalyzersDuringBuild>
+    <AnalysisMode Condition="'$(AnalysisMode)' == ''">All</AnalysisMode>
+    <CodeAnalysisTreatWarningsAsErrors>false</CodeAnalysisTreatWarningsAsErrors>
+  </PropertyGroup>
+</Project>
