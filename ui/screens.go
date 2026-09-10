@@ -9,29 +9,13 @@ import (
 func (c *Root) overview() {
 	c.Title = "Your security, in focus."
 	c.Description = "Host activity, container context, and centrally indexed scanner findings."
-	var open []Object
-	critical, high := 0, 0
-	for _, f := range c.Data.List("findings") {
-		if f.Text("status") == "resolved" || f.Text("status") == "accepted_risk" {
-			continue
-		}
-		open = append(open, f)
-		if f.Text("severity") == "CRITICAL" {
-			critical++
-		}
-		if f.Text("severity") == "HIGH" {
-			high++
-		}
-	}
+	open := c.Data.List("findings")
+	summary := c.Data.Obj("summary")
+	critical, high := int(summary.Number("CRITICAL")), int(summary.Number("HIGH"))
 	t := c.Data.Obj("telemetry")
-	running := 0
-	for _, x := range t.List("containers") {
-		if x.Text("state") == "running" {
-			running++
-		}
-	}
-	c.Stats = [][3]string{{"CRITICAL / HIGH", fmt.Sprintf("%d / %d", critical, high), "Unresolved scanner findings"}, {"NEEDS REVIEW", fmt.Sprint(len(open)), "Open or investigating"}, {"OBSERVED PROCESSES", fmt.Sprint(len(t.List("processes"))), "Recent two-minute window"}, {"RUNNING CONTAINERS", fmt.Sprint(running), "Recently observed"}}
-	c.Notices = append(c.Notices, fmt.Sprintf("%d indexed appliance artifacts available. Check scan timestamps and coverage warnings before making decisions.", len(c.Data.List("scans"))))
+	running := int(summary.Number("running_containers"))
+	c.Stats = [][3]string{{"CRITICAL / HIGH", fmt.Sprintf("%d / %d", critical, high), "Unresolved scanner findings"}, {"NEEDS REVIEW", fmt.Sprint(summary.Number("open")), "Open or investigating"}, {"OBSERVED PROCESSES", fmt.Sprint(summary.Number("processes")), "Recent two-minute window"}, {"RUNNING CONTAINERS", fmt.Sprint(running), "Recently observed"}}
+	c.Notices = append(c.Notices, fmt.Sprintf("%d indexed appliance artifacts available. Check scan timestamps and coverage warnings before making decisions.", int(summary.Number("scans"))))
 	p := panel("Findings to investigate", "Ordered by scanner-reported severity", "Advisory / package", "Severity", "Action")
 	p.Rows = c.findingRows(open[:min(5, len(open))], true)
 	if len(open) == 0 {
@@ -39,7 +23,7 @@ func (c *Root) overview() {
 		p.Hint = "This only covers the artifacts and package ecosystems listed by the scanner. It is not a whole-system all-clear."
 	}
 	health := panel("Workspace status", "Visibility and limits, at a glance")
-	health.Fields = [][2]string{{"Event source", labelBool(t.Bool("source_available"), "Readable", "Not available")}, {"Latest event", stamp(t.Text("last_event_at"))}, {"Indexed artifacts", fmt.Sprint(len(c.Data.List("scans")))}, {"Portal storage", labelBool(c.Data.Bool("storage_healthy"), "Healthy", "Unavailable")}, {"Invalid / unreadable records", t.Text("read_errors")}, {"Recent-view limit reached", labelBool(t.Bool("truncated"), "Yes — history may be incomplete", "No")}}
+	health.Fields = [][2]string{{"Event source", labelBool(t.Bool("source_available"), "Readable", "Not available")}, {"Latest event", stamp(t.Text("last_event_at"))}, {"Indexed artifacts", fmt.Sprint(int(summary.Number("scans")))}, {"Portal storage", labelBool(c.Data.Bool("storage_healthy"), "Healthy", "Unavailable")}, {"Invalid / unreadable records", t.Text("read_errors")}, {"Recent-view limit reached", labelBool(t.Bool("truncated"), "Yes — history may be incomplete", "No")}}
 	health.Lines = []string{"The portal reads collector telemetry and the central scan index; it has no Docker socket or process-execution access."}
 	calls := c.callPanel(t.List("calls")[:min(5, len(t.List("calls")))])
 	calls.Title = "Recent agent calls"
@@ -65,7 +49,7 @@ func (c *Root) findings() {
 	}
 	p := panel("Automatic scan coverage", "Latest scanner result per appliance and artifact.", "Appliance / artifact", "Scanned", "Packages", "Coverage")
 	for _, s := range c.Data.List("scans") {
-		p.Rows = append(p.Rows, []Cell{lines(s.Text("appliance_id"), s.Text("artifact")), text(stamp(s.Text("scanned_at"))), text(s["packages"]), text(s.Text("coverage"))})
+		p.Rows = append(p.Rows, []Cell{deviceCell(s, s.Text("artifact"), s.Text("appliance_id")), text(stamp(s.Text("scanned_at"))), text(s["packages"]), text(s.Text("coverage"))})
 		for _, w := range list(s["warnings"]) {
 			p.Lines = append(p.Lines, s.Text("artifact")+": "+fmt.Sprint(w))
 		}
@@ -81,7 +65,7 @@ func (c *Root) fleet() {
 		if a.Bool("stale") {
 			status = "STALE"
 		}
-		p.Rows = append(p.Rows, []Cell{text(a.Text("id")), text(tags(a.Obj("tags"))), text(stamp(a.Text("last_seen"))), badge(status)})
+		p.Rows = append(p.Rows, []Cell{deviceCell(a, a.Text("id"), ""), text(tags(a.Obj("tags"))), text(stamp(a.Text("last_seen"))), badge(status)})
 	}
 	if len(p.Rows) == 0 {
 		p.Empty = "Waiting for appliances"
@@ -102,7 +86,7 @@ func (c *Root) fleet() {
 				title = r.Text(key)
 			}
 		}
-		p.Rows = append(p.Rows, []Cell{text(item.Text("kind")), text(item.Text("appliance_id")), lines(fallback(title, item.Text("kind")), r.Text("target")), text(tags(item.Obj("tags"))), text(stamp(item.Text("observed_at"))), action("Inspect", func() { c.ShowRecord(item) })})
+		p.Rows = append(p.Rows, []Cell{text(item.Text("kind")), text(item.Text("appliance_id")), lines(fallback(title, item.Text("kind")), r.Text("target")), text(tags(item.Obj("tags"))), text(stamp(item.Text("observed_at"))), inspect("Inspect", func() { c.ShowRecord(item) })})
 	}
 	if len(p.Rows) == 0 {
 		p.Empty = "No matching records"
@@ -112,54 +96,34 @@ func (c *Root) fleet() {
 	c.Panels = append(c.Panels, p)
 }
 func (c *Root) inventory() {
+	if c.View == "kubernetes" {
+		c.cluster()
+		return
+	}
 	if c.View == "code" {
 		c.codeAnalysis()
 		return
 	}
-	kind := "linux_host"
 	c.Title = "Track OS security patches."
 	c.Description = "Available repository updates, installed versions and advisory-reported fixes from Linux host scans. Updates are never installed automatically."
-	if c.View == "kubernetes" {
-		kind = "kubernetes_resource"
-		c.Title = "Explore your Kubernetes clusters."
-		c.Description = "Namespaced workload, image and configuration findings from cluster appliances."
-	}
-	var scans, findings []Object
-	for _, s := range c.Data.List("scans") {
-		if s.Text("artifact_type") == kind {
-			scans = append(scans, s)
-		}
-	}
-	for _, f := range c.Data.List("findings") {
-		for _, s := range scans {
-			if f.Text("appliance_id") == s.Text("appliance_id") && f.Text("artifact") == s.Text("artifact") {
-				findings = append(findings, f)
-				break
-			}
-		}
-	}
-	c.PackageScans = scans
+	scans, findings := c.Data.List("scans"), c.Data.List("findings")
 	title := "Host patch status"
-	if c.View == "kubernetes" {
-		title = "Cluster resources"
-	}
-	p := panel(title, "Coverage and scan age apply to every result.", "Appliance / artifact", "Packages", "Coverage", "Last scan")
-	for _, s := range scans {
-		p.Rows = append(p.Rows, []Cell{lines(s.Text("appliance_id"), s.Text("artifact")), text(s["packages"]), badge(strings.ToUpper(s.Text("coverage"))), text(stamp(s.Text("scanned_at")))})
+	p := panel(title, "Coverage and scan age apply to every result.", "Resource / appliance", "Packages", "Coverage", "Last scan", "Inventory")
+	start := min(c.ResourcePage*25, len(scans))
+	for _, s := range scans[start:min(start+25, len(scans))] {
+		p.Rows = append(p.Rows, []Cell{deviceCell(s, s.Text("artifact"), s.Text("appliance_id")), text(s["packages"]), badge(strings.ToUpper(s.Text("coverage"))), text(stamp(s.Text("scanned_at"))), inspect("Load packages", func() { c.SelectPackageScan(s) })})
 		for _, w := range list(s["warnings"]) {
 			p.Lines = append(p.Lines, s.Text("artifact")+": "+fmt.Sprint(w))
 		}
 	}
+	p.Total, p.Offset, p.Limit = len(scans), start, 25
+	p.Previous = func() { c.ResourcePage--; c.Rebuild() }
+	p.Next = func() { c.ResourcePage++; c.Rebuild() }
 	if len(scans) == 0 {
 		p.Empty = "No scans received"
 		p.Hint = "Connect an appliance and check its scan coverage."
 	}
 	c.Panels = append(c.Panels, p)
-	if c.View == "kubernetes" {
-		c.Notices = append(c.Notices, "Cluster scans cover accessible resources and supported image packages. Node filesystems and runtime activity require a node appliance. Missing coverage is not an all-clear.")
-		c.Panels = append(c.Panels, c.findingsPanel("Cluster findings", findings))
-		return
-	}
 	c.Notices = append(c.Notices, "A reported fix may not be available in the host's configured repositories. Missing coverage or zero findings does not mean the OS is fully patched. Manual triage does not clear a scanner-reported patch.")
 	updates := panel("Available OS package updates", "Host package-manager updates include security and non-security changes.", "Appliance / host", "Package", "Manager", "Installed", "Available", "Details")
 	var rows [][]Cell
@@ -167,7 +131,7 @@ func (c *Root) inventory() {
 		u := s.Obj("updates")
 		updates.Lines = append(updates.Lines, s.Text("appliance_id")+" · "+fallback(u.Text("source"), "Update check not reported")+" · "+stamp(u.Text("checked_at"))+" "+u.Text("warning"))
 		for _, pkg := range u.List("packages") {
-			rows = append(rows, []Cell{lines(s.Text("appliance_id"), s.Text("artifact")), text(pkg.Text("name")), text(pkg.Text("manager")), text(pkg.Text("installed")), text(pkg.Text("available")), action("Inspect package", func() {
+			rows = append(rows, []Cell{deviceCell(s, s.Text("artifact"), s.Text("appliance_id")), text(pkg.Text("name")), text(pkg.Text("manager")), text(pkg.Text("installed")), text(pkg.Text("available")), inspect("Inspect package", func() {
 				c.ShowPackage(s, Object{"name": pkg["name"], "version": pkg["installed"], "manager": pkg["manager"]}, true)
 			})})
 		}
@@ -196,8 +160,8 @@ func (c *Root) inventory() {
 	c.Panels = append(c.Panels, history)
 }
 func (c *Root) integrations() {
-	c.Title = "Connect your AI clients."
-	c.Description = "Use OAuth MCP for read-only investigation, with optional KiwiDefender skills for Codex and Claude Code."
+	c.Title = "Connect clients and telemetry."
+	c.Description = "Connect application telemetry with OpenTelemetry, and AI clients with OAuth MCP."
 	endpoint := c.Data.Obj("integrations").Text("mcp_url")
 	p := panel("MCP not configured", "Choose an HTTPS endpoint and configure an OAuth provider before connecting clients.")
 	if endpoint != "" {
@@ -207,7 +171,10 @@ func (c *Root) integrations() {
 	p.Lines = []string{"An administrator configures the provider and maps your identity to a KiwiDefender account. See docs/mcp.md and docs/ai-integrations.md in your private checkout."}
 	skills := panel("Install investigation skills", "Run on the computer using the AI client. Preview first; existing custom skills are preserved.")
 	skills.Code = "python3 scripts/setup_ai.py --client both --user\npython3 scripts/setup_ai.py --client both --user --apply"
-	c.Panels = []*PanelData{p, skills}
+	otel := panel("OpenTelemetry", "Send instrumented application spans, exceptions and stack traces to the appliance ingestion listener.")
+	otel.Lines = []string{"OTLP/HTTP accepts JSON or Protobuf, with optional gzip. Configure an appliance bearer token and trust the portal CA on the exporting host.", "Incoming-call volume counts server spans. Exception details load stack traces on demand. Collector setup and collection limits: docs/opentelemetry.md."}
+	otel.Code = "POST /v1/traces\nPOST /v1/logs\nAuthorization: Bearer YOUR_APPLIANCE_TOKEN"
+	c.Panels = []*PanelData{otel, p, skills}
 	if endpoint != "" {
 		safe := "'" + strings.ReplaceAll(endpoint, "'", "'\"'\"'") + "'"
 		codex := panel("Codex", "Use your registered OAuth client ID, then complete sign-in in the client.")
@@ -242,7 +209,7 @@ func (c *Root) callPanel(calls []Object) *PanelData {
 		if x.Text("matched_process") != "" {
 			correlation = "Matched (self-reported)"
 		}
-		p.Rows = append(p.Rows, []Cell{lines(x.Text("operation"), fallback(x.Text("tool"), x.Text("name"))), lines(fallback(x.Text("agent"), x.Text("provider")), x.Text("model")), badge(x.Text("status")), text(fmt.Sprintf("%.1f ms", x.Number("duration_ns")/1e6)), text(correlation), text(stamp(x.Text("ended_at"))), action("Inspect", func() { c.ShowRuntime("calls", x) })})
+		p.Rows = append(p.Rows, []Cell{lines(x.Text("operation"), fallback(x.Text("tool"), x.Text("name"))), lines(fallback(x.Text("agent"), x.Text("provider")), x.Text("model")), badge(x.Text("status")), text(fmt.Sprintf("%.1f ms", x.Number("duration_ns")/1e6)), text(correlation), text(stamp(x.Text("ended_at"))), inspect("Inspect", func() { c.ShowRuntime("calls", x) })})
 	}
 	if len(calls) == 0 {
 		p.Empty = "No agent calls received"
@@ -335,7 +302,7 @@ func (c *Root) runtime() {
 			if x["cpu_percent"] != nil {
 				cpu = fmt.Sprintf("%.1f%%", x.Number("cpu_percent"))
 			}
-			p.Rows = append(p.Rows, []Cell{lines(x.Text("pid"), "Parent "+x.Text("ppid")), lines(x.Text("name"), x.Text("state")), text(cpu), text(byteSize(x.Number("rss_bytes"))), text(x["threads"]), text(fallback(x.Text("container_id"), "Host / unknown")), action("Inspect", func() { c.ShowRuntime(kind, x) })})
+			p.Rows = append(p.Rows, []Cell{lines(x.Text("pid"), "Parent "+x.Text("ppid")), lines(x.Text("name"), x.Text("state")), text(cpu), text(byteSize(x.Number("rss_bytes"))), text(x["threads"]), text(fallback(x.Text("container_id"), "Host / unknown")), inspect("Inspect", func() { c.ShowRuntime(kind, x) })})
 		}
 	case "containers":
 		p = panel("Recent containers", fmt.Sprintf("%d available in this portal window", len(a)), "Container", "Image", "State", "Memory", "PIDs", "Network RX / TX", "Details")
@@ -346,7 +313,7 @@ func (c *Root) runtime() {
 				pids = fmt.Sprint(x.Number("pids"))
 				network = byteSize(x.Number("rx_bytes")) + " / " + byteSize(x.Number("tx_bytes"))
 			}
-			p.Rows = append(p.Rows, []Cell{lines(x.Text("name"), x.Text("container_id")), text(x.Text("image")), badge(x.Text("state")), text(memory), text(pids), text(network), action("Inspect", func() { c.ShowRuntime(kind, x) })})
+			p.Rows = append(p.Rows, []Cell{lines(x.Text("name"), x.Text("container_id")), text(x.Text("image")), badge(x.Text("state")), text(memory), text(pids), text(network), inspect("Inspect", func() { c.ShowRuntime(kind, x) })})
 		}
 	}
 	if len(a) == 0 && p.Empty == "" {
@@ -354,5 +321,23 @@ func (c *Root) runtime() {
 		p.Hint = "Keep the collector running and verify its data directory is readable by the portal. No demo data is shown."
 	}
 	c.paginate(p, len(a))
+	c.Panels = append(c.Panels, p)
+}
+
+func (c *Root) security() {
+	c.Title = "Security events."
+	c.Description = "OS authentication and ingress log indicators. Patterns require investigation; they do not confirm an intrusion."
+	p := panel("Recent indicators", "Bounded log monitoring can miss events during outages, rotation or traffic bursts. An empty result does not prove the environment is safe.", "Observed", "Appliance", "Category / rule", "Severity", "Source IP / account", "Details")
+	if c.Result == nil {
+		return
+	}
+	for _, item := range c.Result.List("items") {
+		x := item.Obj("data")
+		p.Rows = append(p.Rows, []Cell{text(stamp(item.Text("observed_at"))), text(item.Text("appliance_id")), lines(x.Text("category"), x.Text("rule")), badge(x.Text("severity")), lines(x.Text("source_ip"), x.Text("account")), inspect("Inspect", func() { c.ShowRecord(item) })})
+	}
+	if len(p.Rows) == 0 {
+		p.Empty = "No matching indicators in retained evidence"
+	}
+	c.paginate(p, int(c.Result.Number("total")))
 	c.Panels = append(c.Panels, p)
 }

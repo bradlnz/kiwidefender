@@ -1,0 +1,30 @@
+[Unit]
+Description=KiwiDefender OS authentication indicators
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=simple
+User=kiwidefender
+Group=kiwidefender
+SupplementaryGroups=systemd-journal
+EnvironmentFile=/etc/kiwidefender-appliance/environment
+ExecStart=/usr/local/bin/kiwidefender-watch --source=journal --index-url=${KIWIDEFENDER_INDEX_URL} --token-file=/etc/kiwidefender-appliance/token --ca-file=${KIWIDEFENDER_INDEX_CA}
+Restart=on-failure
+RestartSec=10
+StateDirectory=kiwidefender-watch
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+CapabilityBoundingSet=
+MemoryMax=128M
+TasksMax=32
+[Install]
+WantedBy=multi-user.target

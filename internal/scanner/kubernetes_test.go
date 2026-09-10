@@ -26,3 +26,18 @@ func TestKubernetesNamespaceIdentityAndRedaction(t *testing.T) {
 		t.Fatal("summary accepted as full inventory")
 	}
 }
+
+func TestKubernetesUnversionedGoModule(t *testing.T) {
+	input := `{"Resources":[{"Kind":"Pod","Name":"metrics-server","Results":[{"Type":"gobinary","Packages":[{"Name":"sigs.k8s.io/metrics-server"},{"Name":"example.com/dependency","Version":"v1.0.0"}]}]}]}`
+	reports, err := Kubernetes(strings.NewReader(input), "lab", time.Now(), "test")
+	if err != nil || len(reports) != 1 {
+		t.Fatal(err, reports)
+	}
+	r := reports[0]
+	if r.Packages != 2 || r.Inventory[0].Version != "unknown" || r.Inventory[1].Version != "v1.0.0" || r.Coverage != "partial" || len(r.Warnings) != 2 {
+		t.Fatal("unversioned inventory or coverage lost", r)
+	}
+	if _, err := Kubernetes(strings.NewReader(strings.Replace(input, "sigs.k8s.io/metrics-server", "", 1)), "lab", time.Now(), "test"); err == nil {
+		t.Fatal("unnamed package accepted")
+	}
+}

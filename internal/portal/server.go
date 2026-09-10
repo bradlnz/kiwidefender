@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -52,6 +53,7 @@ func (r *rate) allow(limit int, window time.Duration) bool {
 }
 
 type Server struct {
+	sso                          *portalSSO
 	store                        *Store
 	repositories                 *RepositoryBrowser
 	MCPResource                  string
@@ -65,6 +67,7 @@ type Server struct {
 	sessions                     map[[32]byte]session
 	loginRate, writeRate, aiRate rate
 	aiSlots, requestSlots        chan struct{}
+	queryMu                      sync.Mutex
 }
 
 func NewServer(store *Store, events *Events, token, origin string) (*Server, error) {
@@ -77,8 +80,12 @@ func NewServerWithAuth(store *Store, events *Events, token, origin, mode string)
 		return nil, errors.New("invalid portal origin")
 	}
 	ip := net.ParseIP(u.Hostname())
-	if ip == nil || !ip.IsLoopback() || u.Port() == "" {
-		return nil, errors.New("portal origin must be a literal loopback IP and port")
+	dns, _ := regexp.MatchString(`(?i)^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$`, u.Hostname())
+	if u.Port() == "" || (ip == nil && (!dns || len(u.Hostname()) > 253)) || (ip != nil && (ip.IsUnspecified() || ip.IsMulticast())) {
+		return nil, errors.New("portal origin must be a concrete IP or DNS hostname and port")
+	}
+	if (ip == nil || !ip.IsLoopback()) && (u.Scheme != "https" || mode != "users") {
+		return nil, errors.New("LAN origins require HTTPS and users authentication")
 	}
 	if mode != "local" && mode != "users" && mode != "token" {
 		return nil, errors.New("auth-mode must be local, users or token")
@@ -142,7 +149,7 @@ func (s *Server) Handler() http.Handler {
 	static := http.FileServer(http.FS(webRoot))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
@@ -155,7 +162,12 @@ func (s *Server) Handler() http.Handler {
 			problem(w, 403, "cross-origin access denied")
 			return
 		}
-		if site := r.Header.Get("Sec-Fetch-Site"); site == "cross-site" {
+		if s.sso != nil && r.URL.Path == "/auth/callback" && r.Method == "GET" {
+			s.ssoCallback(w, r)
+			return
+		}
+		// The IdP redirect remains cross-site until the public home document loads.
+		if site := r.Header.Get("Sec-Fetch-Site"); site == "cross-site" && !(s.sso != nil && r.Method == "GET" && r.URL.Path == "/" && r.Header.Get("Sec-Fetch-Mode") == "navigate" && r.Header.Get("Sec-Fetch-Dest") == "document") {
 			problem(w, 403, "cross-site access denied")
 			return
 		}
@@ -165,6 +177,10 @@ func (s *Server) Handler() http.Handler {
 				problem(w, 403, "local mode requires a loopback connection")
 				return
 			}
+		}
+		if s.sso != nil && r.URL.Path == "/auth/login" && r.Method == "GET" {
+			s.ssoLogin(w, r)
+			return
 		}
 		if !strings.HasPrefix(r.URL.Path, "/api/") {
 			if r.Method != "GET" && r.Method != "HEAD" {
@@ -192,7 +208,19 @@ func (s *Server) Handler() http.Handler {
 			case "/", "/app.js", "/app.css", "/wasm_exec.js", "/vugu-renderer.js":
 				static.ServeHTTP(w, r)
 			default:
-				http.NotFound(w, r)
+				if strings.HasPrefix(r.URL.Path, "/graph/") {
+					w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; worker-src 'self'; base-uri 'none'; frame-ancestors 'self'; form-action 'self'")
+					w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+					static.ServeHTTP(w, r)
+				} else if strings.HasPrefix(r.URL.Path, "/query/") {
+					// Monaco inserts styles dynamically. Keep this permission confined
+					// to its same-origin frame; the main console still blocks inline CSS.
+					w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; base-uri 'none'; frame-ancestors 'self'; form-action 'self'")
+					w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+					static.ServeHTTP(w, r)
+				} else {
+					http.NotFound(w, r)
+				}
 			}
 			return
 		}
@@ -210,7 +238,7 @@ func (s *Server) Handler() http.Handler {
 			}
 		}
 		if r.URL.Path == "/api/auth" && r.Method == "GET" {
-			jsonResponse(w, 200, map[string]any{"mode": s.authMode, "setup_required": s.setupRequired()})
+			jsonResponse(w, 200, map[string]any{"mode": s.authMode, "setup_required": s.setupRequired(), "sso": s.sso != nil})
 			return
 		}
 		if r.URL.Path == "/api/setup" && r.Method == "POST" {
@@ -332,6 +360,10 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		}
 		user, version = a.User, a.Version
 	}
+	s.createSession(w, r, user, version, false)
+}
+
+func (s *Server) createSession(w http.ResponseWriter, r *http.Request, user User, version uint64, redirect bool) {
 	token, err := randomToken()
 	if err != nil {
 		problem(w, 500, "session creation failed")
@@ -358,6 +390,10 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	s.sessions[sha256.Sum256([]byte(token))] = sess
 	s.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: "kiwidefender_session", Value: token, Path: "/", HttpOnly: true, Secure: s.secure, SameSite: http.SameSiteStrictMode, MaxAge: 1800})
+	if redirect {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
 	jsonResponse(w, 200, map[string]any{"csrf": csrf, "expires_at": sess.expires, "user": sess.user, "mode": s.authMode})
 }
 func (s *Server) route(w http.ResponseWriter, r *http.Request, key [32]byte, sess session) {
@@ -371,12 +407,89 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request, key [32]byte, ses
 		http.SetCookie(w, &http.Cookie{Name: "kiwidefender_session", Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: s.secure, SameSite: http.SameSiteStrictMode})
 		jsonResponse(w, 200, map[string]bool{"signed_out": true})
 	case "GET /api/overview":
-		f, scans, audit := s.store.Findings()
+		view := r.URL.Query().Get("view")
+		switch view {
+		case "", "overview", "findings", "index", "security", "code", "kubernetes", "patches", "processes", "containers", "calls", "integrations", "users", "audit", "graph", "observability":
+		default:
+			problem(w, 400, "unknown view")
+			return
+		}
+		var observability *Observability
+		if view == "observability" {
+			period := r.URL.Query().Get("window")
+			if period == "" {
+				period = "1h"
+			}
+			window := map[string]time.Duration{"15m": 15 * time.Minute, "1h": time.Hour, "6h": 6 * time.Hour, "24h": 24 * time.Hour}[period]
+			appliance := r.URL.Query().Get("appliance")
+			if window == 0 || len(appliance) > 128 {
+				problem(w, 400, "invalid observability window or appliance")
+				return
+			}
+			v := s.store.Observability(time.Now().UTC(), window, appliance)
+			observability = &v
+		}
+		f, scans, audit := s.store.viewFindings(view)
+		summary := map[string]int{"scans": len(scans)}
+		if view == "overview" {
+			open := []Finding{}
+			for _, finding := range f {
+				if finding.Status == "resolved" || finding.Status == "accepted_risk" {
+					continue
+				}
+				summary["open"]++
+				summary[finding.Severity]++
+				if len(open) < 5 {
+					open = append(open, finding)
+				}
+			}
+			f, scans = open, nil
+		}
 		if sess.user.Role != "admin" {
 			audit = []Audit{}
 		}
-		telemetry := s.store.OverviewTelemetry(s.events.Snapshot())
-		jsonResponse(w, 200, map[string]any{"integrations": map[string]any{"mcp_url": s.MCPResource, "repositories_enabled": s.repositories != nil}, "storage_healthy": s.store.Healthy(), "findings": f, "scans": scans, "audit": audit, "providers": s.providers(), "telemetry": telemetry, "appliances": s.store.Appliances()})
+		var telemetry *Telemetry
+		if view == "" || view == "overview" || view == "processes" || view == "containers" || view == "calls" {
+			t := s.store.OverviewTelemetry(s.events.Snapshot())
+			if view == "overview" {
+				summary["processes"] = len(t.Processes)
+				for _, container := range t.Containers {
+					if container.State == "running" {
+						summary["running_containers"]++
+					}
+				}
+				t.Calls = t.Calls[:min(5, len(t.Calls))]
+			}
+			if view != "" && view != "processes" {
+				t.Processes = nil
+			}
+			if view != "" && view != "containers" {
+				t.Containers = nil
+			}
+			if view != "" && view != "overview" && view != "calls" {
+				t.Calls = nil
+			}
+			telemetry = &t
+		}
+		jsonResponse(w, 200, map[string]any{"integrations": map[string]any{"mcp_url": s.MCPResource, "repositories_enabled": s.repositories != nil}, "storage_healthy": s.store.Healthy(), "summary": summary, "findings": f, "scans": scans, "audit": audit, "providers": s.providers(), "telemetry": telemetry, "observability": observability, "appliances": s.store.Appliances()})
+	case "GET /api/observability/exception":
+		s.observabilityException(w, r)
+	case "GET /api/observability/trace":
+		s.observabilityTrace(w, r)
+	case "GET /api/code/snippet":
+		snippet, ok := s.store.CodeSnippet(r.URL.Query().Get("id"))
+		if !ok {
+			problem(w, 404, "Finding no longer available; refresh the scan")
+			return
+		}
+		jsonResponse(w, 200, map[string]any{"snippet": snippet})
+	case "GET /api/graph":
+		graph, err := s.store.FindingGraph(r.Context())
+		if err != nil {
+			problem(w, 408, "graph request cancelled")
+			return
+		}
+		jsonResponse(w, 200, graph)
 	case "GET /api/search":
 		result, err := s.store.Search(r.URL.Query())
 		if err != nil {
@@ -384,9 +497,15 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request, key [32]byte, ses
 			return
 		}
 		jsonResponse(w, 200, result)
-	case "GET /api/repositories", "POST /api/repositories/scan":
+	case "POST /api/query":
+		s.query(w, r)
+	case "GET /api/repositories", "GET /api/repositories/jobs", "POST /api/repositories/scan":
 		if s.repositories == nil {
 			problem(w, 503, "Repository browsing is not configured; set repositories-root on the portal")
+			return
+		}
+		if r.URL.Path == "/api/repositories/jobs" {
+			jsonResponse(w, 200, map[string]any{"jobs": s.repositories.Jobs()})
 			return
 		}
 		if r.Method == "GET" {
@@ -408,7 +527,7 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request, key [32]byte, ses
 			problem(w, 409, err.Error())
 			return
 		}
-		jsonResponse(w, 202, map[string]string{"status": "scanning"})
+		jsonResponse(w, 202, map[string]string{"status": "queued"})
 	case "GET /api/users":
 		jsonResponse(w, 200, s.store.Users())
 	case "GET /api/packages":

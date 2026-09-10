@@ -1,0 +1,22 @@
+<div class="trend-chart">
+  <p vg-if="!c.Data.HasValues()" class="chart-empty">No measurements in this time range.</p>
+  <svg vg-if="c.Data.HasValues()" viewBox="0 0 640 182" role="img" :aria-label="c.Data.Title + ` over time. Values are available in the data table.`">
+    <line x1="48" y1="18" x2="616" y2="18" class="chart-grid"></line>
+    <line x1="48" y1="86" x2="616" y2="86" class="chart-grid"></line>
+    <line x1="48" y1="154" x2="616" y2="154" class="chart-grid"></line>
+    <text x="40" y="22" text-anchor="end" vg-content="c.Data.Tick(c.Data.Scale())"></text>
+    <text x="40" y="90" text-anchor="end" vg-content="c.Data.Tick(c.Data.Scale()/2)"></text>
+    <text x="40" y="158" text-anchor="end">0</text>
+    <g vg-for="_, series := range c.Data.Series">
+      <path :d="c.Data.Path(series)" fill="none" :stroke="series.Color" stroke-width="2" vector-effect="non-scaling-stroke"></path>
+      <circle vg-for="i, value := range series.Values" vg-if="value != nil" :cx="numberAttr(c.Data.X(i))" :cy="numberAttr(c.Data.Y(chartValue(value)))" r="2.5" :fill="series.Color"><title vg-content="c.Data.Labels[i] + ` · ` + series.Label + ` · ` + c.Data.Value(value)"></title></circle>
+    </g>
+    <text vg-if="len(c.Data.Labels) > 0" x="48" y="177" vg-content="c.Data.Labels[0]"></text>
+    <text vg-if="len(c.Data.Labels) > 0" x="616" y="177" text-anchor="end" vg-content="c.Data.Labels[len(c.Data.Labels)-1]"></text>
+  </svg>
+  <div class="chart-legend"><span vg-for="_, series := range c.Data.Series"><svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4" :fill="series.Color"></circle></svg><span vg-content="series.Label"></span></span><button type="button" :aria-expanded="fmt.Sprint(c.ShowData)" @click="c.ShowData = !c.ShowData" vg-content="labelBool(c.ShowData, `Hide data table`, `Show data table`)"></button></div>
+  <div vg-if="c.ShowData" class="table-wrap"><table><caption vg-content="c.Data.Title"></caption><thead><tr><th>Time</th><th vg-for="_, series := range c.Data.Series" vg-content="series.Label"></th></tr></thead><tbody><tr vg-for="i, label := range c.Data.Labels"><td vg-content="label"></td><td vg-for="_, series := range c.Data.Series" vg-content="c.Data.Value(series.Values[i])"></td></tr></tbody></table></div>
+</div>
+<script type="application/x-go">
+type Chart struct { Data *ChartData; ShowData bool }
+</script>

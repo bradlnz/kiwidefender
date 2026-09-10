@@ -51,6 +51,9 @@ func Open(dir, url, tokenFile string, client *http.Client) (*Delivery, error) {
 }
 func (d *Delivery) Close() error { return d.lock.Close() }
 func (d *Delivery) Enqueue(route string, body any) error {
+	return d.enqueue(route, body, false)
+}
+func (d *Delivery) enqueue(route string, body any, priority bool) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if route != "/v1/scans" && route != "/v1/events" && route != "/v1/heartbeat" {
@@ -89,7 +92,11 @@ func (d *Delivery) Enqueue(route string, body any) error {
 		return errors.New("appliance spool full; retained unacknowledged data, collection paused")
 	}
 	encoded, _ := json.Marshal(pending{route, b})
-	return localio.WriteAtomic(filepath.Join(d.Dir, fmt.Sprintf("%020d-%s", time.Now().UnixNano(), suffix)), encoded)
+	name := fmt.Sprintf("%020d-%s", time.Now().UnixNano(), suffix)
+	if priority {
+		name = "00000000000000000000-" + name
+	}
+	return localio.WriteAtomic(filepath.Join(d.Dir, name), encoded)
 }
 func (d *Delivery) Flush(ctx context.Context) error {
 	// ponytail: serialize queue changes during delivery; split locking if network

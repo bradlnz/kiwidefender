@@ -1,6 +1,6 @@
 # OAuth MCP
 
-KiwiDefender exposes optional read-only MCP tools over HTTP at `/mcp`, using
+KiwiDefender exposes optional MCP investigation and scoped finding-update tools over HTTP at `/mcp`, using
 protocol version **2025-11-25**, JSON responses and no server-initiated stream.
 The endpoint is disabled unless `--mcp-config` is supplied. Browser development
 login, collector tokens and appliance tokens cannot authenticate MCP requests.
@@ -73,6 +73,8 @@ owns consent and the PKCE exchange; no provider key is entered into the portal.
 | Tool | Data |
 | --- | --- |
 | `fleet_status` | Storage health, connected/stale appliances and retention caveat |
+| `running_code` | Fresh process identity, executable hash and available Go build metadata (appliance and limit filters) |
+| `triage_finding` | Operator/admin with `kiwidefender:write`: update a finding status, with actor audit |
 | `search_fleet` | Findings, scan summaries, packages, patch changes, process/container events and agent calls |
 
 Search accepts `q`, `kind`, `appliance`, `tag`, `severity`, `status`, `from`, `to`,
@@ -86,8 +88,15 @@ Every authenticated request introspects the token, validates issuer/audience/exp
 and scope, and checks the mapped user's current role and disabled state. Provider
 outage fails closed. No browser session or token cache bypasses revocation. Up to
 eight concurrent requests are admitted; request bodies and query results are bounded.
-All tools are read-only, including when the account is an administrator. Collected
-text must be treated as untrusted evidence by the external client.
+Write access additionally requires `kiwidefender:write` and an operator/admin account.
+Read-only tokens never gain write access from an admin mapping alone. `triage_finding`
+accepts an `id` and a status (`open`, `investigating`, `accepted_risk`, `resolved`);
+it changes review state, not installed software. The actor is recorded with the
+change. Native scheduled OS upgrades are configured separately; MCP does not expose
+arbitrary shell execution. Collected text remains untrusted evidence.
+
+Search `kind=security.indicator` for OS/ingress intrusion indicators. See
+[runtime security](runtime-security.md) for coverage and scheduled updates.
 
 ## Validation
 

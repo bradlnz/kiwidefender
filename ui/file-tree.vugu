@@ -1,0 +1,14 @@
+<ul class="file-tree">
+  <li vg-for="_, node := range c.Children()">
+    <details vg-if="node.File == nil" :open="c.App.SourceFolderOpen(node.Path)" @toggle='c.App.SetSourceFolder(node.Path, event.PropBool("target", "open"))'>
+      <summary :title="node.Path"><main:Icon Name="folder"></main:Icon><span vg-content="node.Name"></span></summary>
+      <main:FileTree vg-if="c.App.SourceFolderOpen(node.Path)" :Node="node" :App="c.App"></main:FileTree>
+    </details>
+    <button vg-if="node.File != nil" type="button" :class="labelBool(c.App.CodeFile == node.Path, `source-file selected`, `source-file`)" :aria-current="labelBool(c.App.CodeFile == node.Path, `page`, `false`)" :aria-label="`Open file ` + node.Path" :title='node.Path + ` · ` + node.File.Text("language") + ` · ` + node.File.Text("lines") + ` lines`' @click="c.App.SelectSourceFile(node.Path)"><main:Icon Name="file"></main:Icon><span vg-content="node.Name"></span><small vg-content="fmt.Sprint(node.Issues)"></small></button>
+  </li>
+  <li vg-if="len(c.Node.Children) > len(c.Children())"><button type="button" class="quiet" @click="c.Limit = len(c.Children()) + 100">Show more</button></li>
+</ul>
+<script type="application/x-go">
+type FileTree struct { Node *FileNode; App *Root; Limit int }
+func(c *FileTree) Children() []*FileNode { limit:=c.Limit; if limit==0 { limit=100 }; return c.Node.Children[:min(limit,len(c.Node.Children))] }
+</script>

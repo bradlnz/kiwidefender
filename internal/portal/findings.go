@@ -268,27 +268,46 @@ func (s *Store) ApplyScan(scan Scan) (bool, error) {
 	if err := s.saveState(next); err != nil {
 		return false, err
 	}
-	s.data = next
-	s.index = nil
-	s.revision++
+	s.publishState(next)
 	return true, nil
 }
 func (s *Store) Findings() ([]Finding, []Scan, []Audit) {
+	return s.viewFindings("")
+}
+
+// viewFindings keeps unrelated inventory and source analysis out of tab responses.
+func (s *Store) viewFindings(view string) ([]Finding, []Scan, []Audit) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := []Finding{}
 	scans := []Scan{}
+	kind := map[string]string{"kubernetes": "kubernetes_resource", "patches": "linux_host", "code": "repository"}[view]
 	for _, sc := range s.data.Scans {
+		if kind != "" && sc.ArtifactType != kind {
+			continue
+		}
+		if view != "" && view != "overview" && view != "findings" && kind == "" {
+			continue
+		}
 		for _, f := range sc.Findings {
+			if view == "findings" {
+				break // Findings are fetched through the paginated search API.
+			}
 			if value, ok := s.data.Triage[f.ID]; ok {
 				f.Status = value
 			}
-			f.Snippet = nil // Source context is excluded from bulk finding responses.
+			f.Snippet = nil // Source context is fetched only when a finding is opened.
 			out = append(out, f)
 		}
 		// Scan summaries do not double the finding payload.
 		sc.Findings = nil
 		sc.Inventory = nil
+		if view != "" && view != "code" {
+			sc.Code = nil
+		}
+		if view != "" && view != "patches" {
+			sc.Updates = nil
+		}
 		scans = append(scans, sc)
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -297,7 +316,11 @@ func (s *Store) Findings() ([]Finding, []Scan, []Audit) {
 		}
 		return out[i].ID < out[j].ID
 	})
-	return out, scans, append([]Audit(nil), s.data.Audit...)
+	var audit []Audit
+	if view == "" || view == "audit" {
+		audit = append([]Audit(nil), s.data.Audit...)
+	}
+	return out, scans, audit
 }
 func (s *Store) Finding(id string) (Finding, bool) {
 	fs, _, _ := s.Findings()
@@ -309,6 +332,10 @@ func (s *Store) Finding(id string) (Finding, bool) {
 	return Finding{}, false
 }
 func (s *Store) Triage(id, status string) error {
+	return s.TriageAs(id, status, "")
+}
+
+func (s *Store) TriageAs(id, status, actor string) error {
 	if status != "open" && status != "investigating" && status != "accepted_risk" && status != "resolved" {
 		return errors.New("invalid triage status")
 	}
@@ -334,9 +361,27 @@ func (s *Store) Triage(id, status string) error {
 	next[id] = status
 	nextState := s.data
 	nextState.Triage = next
-	nextState.Audit = append(append([]Audit(nil), nextState.Audit...), Audit{At: time.Now().UTC(), Action: "finding." + status, Object: id})
+	nextState.Audit = append(append([]Audit(nil), nextState.Audit...), Audit{At: time.Now().UTC(), Action: "finding." + status, Object: id, Actor: actor})
 	if len(nextState.Audit) > 500 {
 		nextState.Audit = nextState.Audit[len(nextState.Audit)-500:]
 	}
 	return s.commitFleet(nextState)
+}
+
+// CodeSnippet returns only stored, bounded context; never opens a client-supplied path.
+func (s *Store) CodeSnippet(id string) (*scanner.CodeSnippet, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, scan := range s.data.Scans {
+		for _, f := range scan.Findings {
+			if f.ID == id {
+				if f.Snippet == nil {
+					return nil, true
+				}
+				snippet := *f.Snippet
+				return &snippet, true
+			}
+		}
+	}
+	return nil, false
 }

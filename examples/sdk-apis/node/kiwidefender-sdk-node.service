@@ -1,0 +1,21 @@
+[Unit]
+Description=KiwiDefender Node SDK demo API
+After=network-online.target
+[Service]
+User=kiwidefender
+Group=kiwidefender
+WorkingDirectory=/opt/kiwidefender-sdk/node
+Environment=HOST=10.10.0.31 PORT=8084
+ExecStart=/opt/kiwidefender-node/bin/node /opt/kiwidefender-sdk/node/server.mjs
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+CapabilityBoundingSet=
+MemoryMax=128M
+TasksMax=32
+[Install]
+WantedBy=multi-user.target

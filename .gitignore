@@ -28,7 +28,19 @@ internal/portal/web/portal.wasm*
 internal/portal/web/wasm_exec.js
 internal/portal/web/vugu-renderer.js
 ui/*_gen.go
+/ui/query/node_modules/
+/internal/portal/web/query/query.js
+/internal/portal/web/query/query.css
+/internal/portal/web/query/editor.worker.js
+/internal/portal/web/query/*.ttf
+/internal/portal/web/query/*.LEGAL.txt
 
 /sdks/dotnet/**/bin/
 /sdks/dotnet/**/obj/
 /sdks/rust/target/
+
+/internal/portal/web/query/snippet.js
+/internal/portal/web/query/snippet.css
+/internal/portal/web/query/chunk-*.js
+/internal/portal/web/query/*-????????.js
+/internal/portal/web/query/*-????????.css

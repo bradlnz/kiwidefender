@@ -258,3 +258,31 @@ Package format references: [RPM tags](https://rpm.org/docs/latest/manual/tags),
 [Arch advisory feed](https://man.archlinux.org/man/arch-audit.1.en),
 [Arch version comparison](https://man.archlinux.org/man/vercmp.8.en), and
 [OSV schema/ecosystems](https://ossf.github.io/osv-schema/).
+
+## Advanced SQL view
+
+Choose **Fleet index → Advanced** to run read-only SQLite SQL in Monaco. The
+`fleet` table contains the same retained documents as fleet search, including
+scan summaries, packages, findings and runtime/history records. Standard-view
+filters do not apply. Every query takes a fresh snapshot; it cannot modify the
+index or access accounts, credentials, audit records or other database files.
+
+Columns: `id`, `kind`, `appliance_id`, `tags`, `observed_at`, `received_at`, `data`.
+All are text; timestamps are UTC ISO 8601, and `tags` and `data` contain JSON.
+Use `json_extract` for nested fields, for example:
+
+```sql
+SELECT appliance_id, json_extract(data, '$.severity') AS severity, COUNT(*) AS count
+FROM fleet
+WHERE kind = 'finding'
+GROUP BY appliance_id, severity
+ORDER BY count DESC;
+```
+
+All signed-in roles may call `POST /api/query` with `{"sql":"SELECT ..."}` and
+the usual session, same-origin and CSRF protections. Responses contain ordered
+`columns`, `rows` and `truncated`; non-null values are returned as strings to
+preserve 64-bit integer precision. Queries are limited to one statement, 16 KiB
+of SQL, 10 seconds, 128 MiB of SQLite heap and one concurrent execution per
+portal. Results stop at 500 rows or 4 MiB; use explicit ordering and
+`LIMIT`/`OFFSET` or narrower predicates to inspect more. No queries run automatically.

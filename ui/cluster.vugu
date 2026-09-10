@@ -1,0 +1,12 @@
+<div class="cluster-console">
+  <form class="filters cluster-toolbar" @submit="event.PreventDefault(); c.App.ResetCluster()">
+    <select aria-label="Cluster" .value="c.App.KubeCluster" @change='c.App.KubeCluster = event.PropString("target", "value"); c.App.KubeNamespace = ""; c.App.KubeKind = ""; c.App.ResetCluster()'><option value="">All clusters</option><option vg-for='_, value := range c.App.ClusterOptions("cluster")' :value="value" vg-content="value"></option></select>
+    <select aria-label="Namespace" .value="c.App.KubeNamespace" @change='c.App.KubeNamespace = event.PropString("target", "value"); c.App.KubeKind = ""; c.App.ResetCluster()'><option value="">All namespaces</option><option vg-for='_, value := range c.App.ClusterOptions("namespace")' :value="value" vg-content="value"></option></select>
+    <input type="search" aria-label="Search cluster resources" placeholder="Find a resource" .value="c.App.KubeQuery" @input='c.App.KubeQuery = event.PropString("target", "value"); c.App.ResetCluster()'/>
+  </form>
+  <nav class="resource-nav" aria-label="Resource types"><p class="nav-label">RESOURCE TYPES</p><button vg-for="_, kind := range c.App.KubeKinds" type="button" :aria-pressed="fmt.Sprint(c.App.KubeKind == kind[0])" @click="c.App.KubeKind = kind[0]; c.App.ResetCluster()"><span vg-content="fallback(kind[0], `All resources`)"></span><small vg-content="kind[1]"></small></button></nav>
+  <div class="cluster-results"><main:Panel vg-for="_, panel := range c.App.Panels" :Data="panel"></main:Panel></div>
+</div>
+<script type="application/x-go">
+type Cluster struct { App *Root }
+</script>

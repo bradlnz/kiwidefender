@@ -1,0 +1,9 @@
+body { background: transparent; }
+.card { margin-bottom: 16px; }
+details, #status, #error { margin: 12px 20px; }
+.filters { margin: 16px 20px; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+#editor { height: 280px; margin: 16px 20px; border: 1px solid var(--line); }
+.query-table { overflow: auto; max-height: 360px; }
+.query-table td { max-width: 480px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.query-table .null { color: var(--muted); font-style: italic; }

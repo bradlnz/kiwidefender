@@ -49,3 +49,17 @@ func TestRetentionReservesCallsAndPatchHistory(t *testing.T) {
 		t.Fatal("sparse history lost or retention bypassed")
 	}
 }
+
+func TestRuntimeUsesLatestSampleAndExpiresOldProcesses(t *testing.T) {
+	s := testStore(t)
+	now := time.Now()
+	s.data.Records = []Document{
+		{ID: "observed", Kind: "process.observed", ObservedAt: now.Add(-time.Minute), Data: json.RawMessage(`{"key":"live","pid":42,"name":"old-executable"}`)},
+		{ID: "sample", Kind: "process.sample", ObservedAt: now, Data: json.RawMessage(`{"key":"live","pid":42,"name":"new-executable"}`)},
+		{ID: "stale", Kind: "process.sample", ObservedAt: now.Add(-time.Hour), Data: json.RawMessage(`{"key":"stale","pid":43}`)},
+	}
+	got := s.RuntimeTelemetry()
+	if len(got.Processes) != 1 || got.Processes[0].Name != "new-executable" {
+		t.Fatalf("stale runtime evidence: %+v", got.Processes)
+	}
+}

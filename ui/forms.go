@@ -84,23 +84,7 @@ func (c *Root) Browse(directory string) {
 		}
 		c.Repo = object(v)
 		c.RepoPath = c.Repo.Text("path")
-		job := c.Repo.Obj("job")
-		if job.Text("status") == "scanning" {
-			go func() {
-				time.Sleep(2 * time.Second)
-				c.Env.Lock()
-				defer c.Env.UnlockRender()
-				if epoch == c.epoch && request == c.repoRequest && c.Signed {
-					c.Browse(c.RepoPath)
-				}
-			}()
-		} else if job.Text("status") == "completed" && job.Text("started_at") != c.RepoResult {
-			c.RepoResult = job.Text("started_at")
-			c.CodeScan = "portal-local\x00local-repository:" + job.Text("path")
-			c.CodeFile, c.CodeQuery = "", ""
-			c.CodeOffset, c.CodeIssueOffset = 0, 0
-			c.Load()
-		}
+		c.LoadRepositoryJobs()
 	})
 }
 func (c *Root) ParentDirectory() { c.Browse(path.Dir(c.RepoPath)) }
@@ -119,13 +103,6 @@ func (c *Root) ScanRepository(directory string) {
 		c.Browse(c.RepoPath)
 	})
 }
-func (c *Root) RepoStatus() string {
-	job := c.Repo.Obj("job")
-	if job.Text("status") == "" {
-		return ""
-	}
-	return job.Text("path") + ": " + job.Text("status") + " " + job.Text("error")
-}
 func (c *Root) RepositoryPanel() *PanelData {
 	p := panel("Folders", "", "Folder", "Contents", "Open", "Analyze")
 	for _, d := range c.Repo.List("directories") {
@@ -133,8 +110,8 @@ func (c *Root) RepositoryPanel() *PanelData {
 		if d.Bool("repository") {
 			kind = "Project files detected"
 		}
-		run := action("Analyze folder", func() { c.ScanRepository(d.Text("path")) })
-		run.Disabled = c.RepoBusy || c.Repo.Obj("job").Text("status") == "scanning"
+		run := action("Queue scan", func() { c.ScanRepository(d.Text("path")) })
+		run.Disabled = c.RepoBusy
 		p.Rows = append(p.Rows, []Cell{text(d.Text("name")), text(kind), action("Open", func() { c.Browse(d.Text("path")) }), run})
 	}
 	if c.Repo.Bool("truncated") {
@@ -142,13 +119,10 @@ func (c *Root) RepositoryPanel() *PanelData {
 	}
 	return p
 }
-func (c *Root) SelectPackageScan(id string) {
-	for _, s := range c.PackageScans {
-		if s.Text("id") == id {
-			c.PackageScan = s
-			break
-		}
-	}
+func (c *Root) selectPackageScan(scan Object) {
+	c.Modal = &ModalData{Label: "Installed packages", Packages: true}
+	c.PackageScan = scan
+	c.PackageQuery = ""
 	c.PackageOffset = 0
 	c.PackageResult = nil
 	c.LoadPackages()
@@ -157,6 +131,7 @@ func (c *Root) LoadPackages() {
 	if c.PackageScan == nil {
 		return
 	}
+	c.ScreenError = ""
 	c.packageRequest++
 	request, epoch := c.packageRequest, c.epoch
 	c.PackageBusy = true
@@ -177,7 +152,7 @@ func (c *Root) PackagesPanel() *PanelData {
 	p := panel("Package inventory", fmt.Sprintf("%.0f packages", c.PackageResult.Number("total")), "Package", "Installed", "Manager", "Architecture", "Details")
 	scan := c.PackageScan
 	for _, pkg := range c.PackageResult.List("items") {
-		p.Rows = append(p.Rows, []Cell{text(pkg.Text("name")), text(pkg.Text("version")), text(fallback(pkg.Text("manager"), "Not reported")), text(fallback(pkg.Text("architecture"), "Not reported")), action("Inspect package", func() { c.ShowPackage(scan, pkg, false) })})
+		p.Rows = append(p.Rows, []Cell{text(pkg.Text("name")), text(pkg.Text("version")), text(fallback(pkg.Text("manager"), "Not reported")), text(fallback(pkg.Text("architecture"), "Not reported")), inspect("Inspect package", func() { c.ShowPackage(scan, pkg, false) })})
 	}
 	if len(p.Rows) == 0 {
 		p.Empty = "No packages match"
@@ -189,5 +164,73 @@ func (c *Root) PackagesPanel() *PanelData {
 	p.Packages = true
 	p.Previous = func() { c.PackageOffset -= 100; c.LoadPackages() }
 	p.Next = func() { c.PackageOffset += 100; c.LoadPackages() }
+	return p
+}
+
+func (c *Root) LoadRepositoryJobs() {
+	request, epoch := c.repoRequest, c.epoch
+	c.request("repositories/jobs", nil, func(v any, e error) {
+		if epoch != c.epoch || request != c.repoRequest || !c.Signed || c.View != "code" {
+			return
+		}
+		if e != nil {
+			c.ScreenError = e.Error()
+			return
+		}
+		if c.Repo == nil {
+			return
+		}
+		c.Repo["jobs"] = object(v)["jobs"]
+		pending := false
+		latest := ""
+		for _, job := range c.Repo.List("jobs") {
+			switch job.Text("status") {
+			case "queued", "scanning", "indexing":
+				pending = true
+			case "completed":
+				latest = job.Text("id")
+			}
+		}
+		if latest != "" && latest != c.RepoResult {
+			c.RepoResult = latest
+			c.Load()
+			return // LoadView restarts polling after refreshing stored results.
+		}
+		if pending {
+			go func() {
+				time.Sleep(2 * time.Second)
+				c.Env.Lock()
+				defer c.Env.UnlockRender()
+				if epoch == c.epoch && request == c.repoRequest && c.Signed && c.View == "code" {
+					c.LoadRepositoryJobs()
+				}
+			}()
+		}
+	})
+}
+
+func (c *Root) RepositoryJobsPanel() *PanelData {
+	p := panel("Scan jobs", "Scans run in the background. Previous results remain available until new results are stored and indexed.", "Folder", "Status", "Queued", "Finished", "Result")
+	jobs := c.Repo.List("jobs")
+	for i := len(jobs) - 1; i >= 0; i-- {
+		job := jobs[i]
+		result := text(job.Text("error"))
+		if job.Text("status") == "completed" {
+			result = action("View latest results", func() {
+				c.CodeScan = "portal-local\x00local-repository:" + job.Text("path")
+				c.CodeFile, c.CodeQuery = "", ""
+				c.CodeOffset, c.CodeIssueOffset = 0, 0
+				c.Load()
+			})
+		} else if job.Text("status") == "failed" {
+			result = action("Retry scan", func() { c.ScanRepository(job.Text("path")) })
+		}
+		status := job.Text("status")
+		if job.Text("error") != "" {
+			status += ": " + job.Text("error")
+		}
+		p.Rows = append(p.Rows, []Cell{text(job.Text("path")), text(status), text(job.Text("queued_at")), text(job.Text("finished_at")), result})
+	}
+	p.Empty = "No scan jobs yet. Queue a folder to begin."
 	return p
 }

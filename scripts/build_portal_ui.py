@@ -19,6 +19,8 @@ def run(*args, **kwargs):
 
 
 def main():
+    subprocess.run(["npm", "ci", "--prefix", "ui/query", "--ignore-scripts", "--no-audit", "--no-fund"], cwd=ROOT, check=True)
+    subprocess.run(["npm", "run", "--prefix", "ui/query", "build"], cwd=ROOT, check=True)
     module = json.loads(run("mod", "download", "-json", "github.com/vugu/vugu"))
     if module["Version"] != "v0.5.1":
         raise SystemExit("Review the CSP renderer patch before changing Vugu version")

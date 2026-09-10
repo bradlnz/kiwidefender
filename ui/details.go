@@ -8,6 +8,12 @@ import (
 )
 
 type ModalData struct {
+	SourceTree                                                                             *FileNode
+	Packages                                                                               bool
+	Parent                                                                                 *ModalData
+	Analysis                                                                               bool
+	BackAnalysis                                                                           string
+	Stats                                                                                  [][3]string
 	Label, Title, Description, URL, Raw, RawLabel, Evidence, Status, Provider, Explanation string
 	Fields                                                                                 [][2]string
 	Gauges                                                                                 []GaugeData
@@ -25,13 +31,22 @@ func (c *Root) Providers() []Object {
 	}
 	return p
 }
-func (c *Root) ShowFinding(f Object) {
+func (c *Root) showFinding(f Object) {
 	m := &ModalData{Label: "Finding details", Title: f.Text("advisory"), Description: fallback(f.Text("title"), "Scanner-reported package vulnerability"), Finding: f, Status: f.Text("status")}
+	if c.Modal != nil && (c.Modal.Label == "Package details" || c.Modal.Label == "Cluster resource") {
+		m.Parent = c.Modal
+	}
+	if c.Modal != nil && c.Modal.Analysis {
+		m.BackAnalysis = c.CodeScan
+	}
 	if f.Text("installed") == "working-tree" {
 		m.Label = "Code issue details"
 		m.Fields = [][2]string{{"Folder", f.Text("artifact")}, {"File / line", f.Text("target")}, {"Category", fallback(f.Text("category"), "security")}, {"Severity", f.Text("severity")}, {"Analyzer", f.Text("severity_source")}, {"Appliance", f.Text("appliance_id")}}
 		m.Evidence = pretty(Object{"rule": f["advisory"], "file_line": f["target"], "category": fallback(f.Text("category"), "security"), "message": f["title"]})
 		c.Modal = m
+		snippet := panel("Code snippet", "Source context at scan time. Sensitive lines may be redacted.")
+		snippet.SnippetURL = "/query/snippet.html?" + url.Values{"id": {f.Text("id")}, "target": {f.Text("target")}}.Encode()
+		m.Panels = []*PanelData{snippet}
 		return
 	}
 	for _, field := range [][2]string{{"Appliance", "appliance_id"}, {"Package", "package"}, {"Installed version", "installed"}, {"Reported fixed version", "fixed"}, {"Artifact", "artifact"}, {"Target", "target"}, {"Severity", "severity"}, {"Severity source", "severity_source"}} {
@@ -63,7 +78,7 @@ func (c *Root) SaveTriage() {
 			c.notify(e.Error())
 			return
 		}
-		c.Modal = nil
+		c.CloseDetail()
 		c.notify("Finding status saved; no workload changes were made")
 		c.Load()
 	})
@@ -96,11 +111,14 @@ func (c *Root) Explain() {
 		}
 	})
 }
-func (c *Root) ShowRecord(item Object) {
+func (c *Root) showRecord(item Object) {
 	c.Modal = &ModalData{Label: "Fleet record details", Title: item.Text("kind"), Fields: [][2]string{{"Appliance", item.Text("appliance_id")}, {"Tags", tags(item.Obj("tags"))}, {"Observed", stamp(item.Text("observed_at"))}}, Raw: pretty(item.Obj("data")), RawLabel: "Collected metadata (JSON)"}
 }
-func (c *Root) ShowPackage(scan, pkg Object, fetch bool) {
+func (c *Root) showPackage(scan, pkg Object, fetch bool) {
 	m := &ModalData{Label: "Package details", Title: pkg.Text("name"), Loading: fetch}
+	if c.Modal != nil && c.Modal.Packages {
+		m.Parent = c.Modal
+	}
 	c.Modal = m
 	fill := func() {
 		m.Loading = false
@@ -160,12 +178,22 @@ func (c *Root) ShowPackage(scan, pkg Object, fetch bool) {
 		fill()
 	})
 }
-func (c *Root) ShowRuntime(kind string, r Object) {
+func (c *Root) showRuntime(kind string, r Object) {
 	title := map[string]string{"processes": "Process details", "containers": "Container details", "calls": "Agent call details"}[kind]
+	if r.Text("operation") == "otel.span" {
+		title = "OpenTelemetry span"
+	}
 	m := &ModalData{Label: title, Title: title, Description: "A bounded recent observation. Unavailable fields are not evidence of zero activity.", Raw: pretty(r), RawLabel: "Collected metadata (JSON)"}
+	if c.Modal != nil && c.Modal.Label == "Trace details" {
+		m.Parent = c.Modal
+	}
 	var fields [][2]string
 	switch kind {
 	case "processes":
+		x := r.Obj("executable")
+		for _, f := range [][2]string{{"Executable", "path"}, {"Binary SHA256", "sha256"}, {"Go runtime", "go_version"}, {"Module", "module"}, {"Build version", "version"}, {"Source revision (embedded)", "revision"}, {"Executable coverage", "coverage"}} {
+			m.Fields = append(m.Fields, [2]string{f[0], display(x, f[1])})
+		}
 		fields = [][2]string{{"Process key", "key"}, {"Name", "name"}, {"State", "state"}, {"PID", "pid"}, {"Parent PID", "ppid"}, {"User ID", "uid"}, {"CPU ticks", "cpu_ticks"}, {"Threads", "threads"}, {"Container ID", "container_id"}}
 		for _, f := range [][2]string{{"Resident memory", "rss_bytes"}, {"Virtual memory", "virtual_bytes"}, {"Disk read", "read_bytes"}, {"Disk written", "write_bytes"}} {
 			value := "Not observed"
@@ -202,7 +230,7 @@ func (c *Root) ShowRuntime(kind string, r Object) {
 		m.Gauges = append(m.Gauges, g)
 	case "calls":
 		m.Description = "Correlation uses self-reported identity, not attestation. Prompts, arguments and tool outputs are not collected."
-		fields = [][2]string{{"Operation", "operation"}, {"Name", "name"}, {"Agent", "agent"}, {"Tool", "tool"}, {"Provider", "provider"}, {"Model", "model"}, {"Status", "status"}, {"Error type", "error_type"}, {"Input tokens", "input_tokens"}, {"Output tokens", "output_tokens"}, {"Attempt", "attempt"}, {"Trace ID", "trace_id"}, {"Span ID", "span_id"}, {"Parent span ID", "parent_span_id"}, {"Call key", "call_key"}, {"Matched process", "matched_process"}, {"Matched container", "matched_container"}, {"Correlation", "correlation"}}
+		fields = [][2]string{{"Service", "service"}, {"Service namespace", "service_namespace"}, {"Span kind", "span_kind"}, {"Operation", "operation"}, {"Name", "name"}, {"Agent", "agent"}, {"Tool", "tool"}, {"Provider", "provider"}, {"Model", "model"}, {"Status", "status"}, {"Error type", "error_type"}, {"Input tokens", "input_tokens"}, {"Output tokens", "output_tokens"}, {"Attempt", "attempt"}, {"Trace ID", "trace_id"}, {"Span ID", "span_id"}, {"Parent span ID", "parent_span_id"}, {"Call key", "call_key"}, {"Matched process", "matched_process"}, {"Matched container", "matched_container"}, {"Correlation", "correlation"}}
 		m.Fields = append(m.Fields, [2]string{"Started", stamp(r.Text("started_at"))}, [2]string{"Completed", stamp(r.Text("ended_at"))}, [2]string{"Duration", fmt.Sprintf("%.1f ms", r.Number("duration_ns")/1e6)})
 	}
 	for _, f := range fields {
