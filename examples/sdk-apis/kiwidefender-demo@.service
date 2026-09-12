@@ -1,0 +1,21 @@
+[Unit]
+Description=KiwiDefender SDK demo API (%i)
+After=kiwidefender.service
+Requires=kiwidefender.service
+[Service]
+User=kiwidefender
+Group=kiwidefender
+EnvironmentFile=/etc/kiwidefender-demo/%i
+ExecStart=/usr/local/bin/kiwidefender-sdk-api --service=%i --listen=${LISTEN}
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+CapabilityBoundingSet=
+MemoryMax=64M
+TasksMax=32
+[Install]
+WantedBy=multi-user.target

@@ -114,10 +114,10 @@ type Nav struct {
 	Admin     bool
 }
 
-var navigation = []Nav{{"overview", "Overview", false}, {"findings", "Findings", false}, {"index", "Fleet index", false}, {"code", "Code scans", false}, {"kubernetes", "Kubernetes", false}, {"patches", "OS patches", false}, {"processes", "Local processes", false}, {"containers", "Local containers", false}, {"calls", "Local agent calls", false}, {"integrations", "Integrations", false}, {"users", "Users", true}, {"audit", "Activity log", true}}
+var navigation = []Nav{{"overview", "Overview", false}, {"findings", "Findings", false}, {"index", "Fleet index", false}, {"security", "Security events", false}, {"code", "Code scans", false}, {"kubernetes", "Kubernetes", false}, {"patches", "OS patches", false}, {"processes", "Local processes", false}, {"containers", "Local containers", false}, {"calls", "Local agent calls", false}, {"integrations", "Integrations", false}, {"users", "Users", true}, {"audit", "Activity log", true}}
 var severities = []string{"ALL", "CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN", "NONE"}
 var statuses = []string{"open", "investigating", "accepted_risk", "resolved"}
-var recordKinds = []string{"", "package", "scan", "scan.history", "scan.removed", "os.package.changed", "finding", "process.observed", "process.sample", "process.disappeared", "docker.sample", "docker.event", "agent.call"}
+var recordKinds = []string{"", "package", "scan", "scan.history", "scan.removed", "os.package.changed", "security.indicator", "finding", "process.observed", "process.sample", "process.disappeared", "docker.sample", "docker.event", "agent.call"}
 
 func kindLabel(v string) string { return fallback(v, "All record types") }
 
@@ -497,7 +497,7 @@ func (c *Root) LoadView() {
 		return
 	}
 	switch c.View {
-	case "findings", "index", "patches":
+	case "findings", "index", "patches", "security":
 		c.Search()
 	case "users":
 		if c.Admin() {
@@ -548,6 +548,8 @@ func (c *Root) Search() {
 		if c.Status != "ALL" {
 			p.Set("status", c.Status)
 		}
+	case "security":
+		p.Set("kind", "security.indicator")
 	case "patches":
 		p = url.Values{"kind": {"os.package.changed"}, "limit": {"25"}}
 	default:
@@ -582,7 +584,7 @@ func (c *Root) paginate(p *PanelData, total int) {
 	p.Next = func() { c.Page++; c.pageChanged() }
 }
 func (c *Root) pageChanged() {
-	if c.View == "findings" || c.View == "index" {
+	if c.View == "findings" || c.View == "index" || c.View == "security" {
 		c.Search()
 	} else {
 		c.Rebuild()
@@ -635,6 +637,8 @@ func (c *Root) Rebuild() {
 		c.findings()
 	case "index":
 		c.fleet()
+	case "security":
+		c.security()
 	case "patches", "code", "kubernetes":
 		c.inventory()
 	case "integrations":

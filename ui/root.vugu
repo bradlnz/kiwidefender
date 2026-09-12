@@ -23,7 +23,7 @@
         <div vg-if="c.Data == nil &amp;&amp; !c.Loading &amp;&amp; c.Signed"><button @click="c.Load()">Try again</button></div>
         <div vg-if="len(c.Stats) > 0" class="stats"><div vg-for="i, stat := range c.Stats" :class="statClass(i)"><div class="stat-title" vg-content="stat[0]"></div><div class="stat-number" vg-content="stat[1]"></div><div class="stat-note" vg-content="stat[2]"></div></div></div>
         <div vg-for="_, note := range c.Notices" class="notice" vg-content="note"></div>
-        <form vg-if='c.Data != nil &amp;&amp; (c.View == "findings" || c.View == "index")' class="filters" @submit="event.PreventDefault(); c.Page = 0; c.Search()">
+        <form vg-if='c.Data != nil &amp;&amp; (c.View == "findings" || c.View == "index" || c.View == "security")' class="filters" @submit="event.PreventDefault(); c.Page = 0; c.Search()">
           <input type="search" :aria-label="c.SearchLabel()" placeholder="Search complete words or key=value" .value="c.Query" @input="c.SearchInput(event)"/>
           <select vg-if='c.View == "findings"' aria-label="Severity" .value="c.Severity" @change='c.Severity = event.PropString("target", "value"); c.Page = 0; c.Search()'><option vg-for="_, value := range severities" :value="value" vg-content="value"></option></select>
           <select vg-if='c.View == "findings"' aria-label="Status" .value="c.Status" @change='c.Status = event.PropString("target", "value"); c.Page = 0; c.Search()'><option value="ALL">All statuses</option><option vg-for="_, value := range statuses" :value="value" vg-content="value"></option></select>

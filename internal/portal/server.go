@@ -77,8 +77,11 @@ func NewServerWithAuth(store *Store, events *Events, token, origin, mode string)
 		return nil, errors.New("invalid portal origin")
 	}
 	ip := net.ParseIP(u.Hostname())
-	if ip == nil || !ip.IsLoopback() || u.Port() == "" {
-		return nil, errors.New("portal origin must be a literal loopback IP and port")
+	if ip == nil || ip.IsUnspecified() || ip.IsMulticast() || u.Port() == "" {
+		return nil, errors.New("portal origin must be a concrete literal IP and port")
+	}
+	if !ip.IsLoopback() && (u.Scheme != "https" || mode != "users") {
+		return nil, errors.New("LAN origins require HTTPS and users authentication")
 	}
 	if mode != "local" && mode != "users" && mode != "token" {
 		return nil, errors.New("auth-mode must be local, users or token")

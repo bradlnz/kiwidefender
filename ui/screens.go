@@ -356,3 +356,21 @@ func (c *Root) runtime() {
 	c.paginate(p, len(a))
 	c.Panels = append(c.Panels, p)
 }
+
+func (c *Root) security() {
+	c.Title = "Security events."
+	c.Description = "OS authentication and ingress log indicators. Patterns require investigation; they do not confirm an intrusion."
+	p := panel("Recent indicators", "Bounded log monitoring can miss events during outages, rotation or traffic bursts. An empty result does not prove the environment is safe.", "Observed", "Appliance", "Category / rule", "Severity", "Source IP / account", "Details")
+	if c.Result == nil {
+		return
+	}
+	for _, item := range c.Result.List("items") {
+		x := item.Obj("data")
+		p.Rows = append(p.Rows, []Cell{text(stamp(item.Text("observed_at"))), text(item.Text("appliance_id")), lines(x.Text("category"), x.Text("rule")), badge(x.Text("severity")), lines(x.Text("source_ip"), x.Text("account")), action("Inspect", func() { c.ShowRecord(item) })})
+	}
+	if len(p.Rows) == 0 {
+		p.Empty = "No matching indicators in retained evidence"
+	}
+	c.paginate(p, int(c.Result.Number("total")))
+	c.Panels = append(c.Panels, p)
+}

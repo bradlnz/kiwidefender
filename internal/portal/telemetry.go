@@ -42,6 +42,8 @@ func (s *Store) RuntimeTelemetry() Telemetry {
 	}
 
 	processes := map[string]model.Process{}
+	processTimes := map[string]time.Time{}
+	cutoff := time.Now().Add(-2 * time.Minute)
 	for _, kind := range []string{"process.observed", "process.sample"} {
 		result := s.searchKind(kind, runtimeProcessLimit)
 		out.Truncated = mergeTruncate(result, out.Truncated)
@@ -51,16 +53,20 @@ func (s *Store) RuntimeTelemetry() Telemetry {
 			if item.ObservedAt.After(out.LastEventAt) {
 				out.LastEventAt = item.ObservedAt
 			}
+			if item.ObservedAt.Before(cutoff) {
+				continue
+			}
 			if json.Unmarshal(item.Data, &process) != nil || process.Key == "" {
 				continue
 			}
 			if disappearedAt, removed := disappeared[process.Key]; removed && !item.ObservedAt.After(disappearedAt) {
 				continue
 			}
-			if _, ok := processes[process.Key]; ok {
+			if at, ok := processTimes[process.Key]; ok && !item.ObservedAt.After(at) {
 				continue
 			}
 			processes[process.Key] = process
+			processTimes[process.Key] = item.ObservedAt
 		}
 	}
 	out.Processes = make([]model.Process, 0, len(processes))
@@ -77,6 +83,9 @@ func (s *Store) RuntimeTelemetry() Telemetry {
 		var sample docker.Sample
 		if item.ObservedAt.After(out.LastEventAt) {
 			out.LastEventAt = item.ObservedAt
+		}
+		if item.ObservedAt.Before(cutoff) {
+			continue
 		}
 		if json.Unmarshal(item.Data, &sample) != nil || sample.ID == "" {
 			continue

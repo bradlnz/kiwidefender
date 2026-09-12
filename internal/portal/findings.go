@@ -304,6 +304,10 @@ func (s *Store) Finding(id string) (Finding, bool) {
 	return Finding{}, false
 }
 func (s *Store) Triage(id, status string) error {
+	return s.TriageAs(id, status, "")
+}
+
+func (s *Store) TriageAs(id, status, actor string) error {
 	if status != "open" && status != "investigating" && status != "accepted_risk" && status != "resolved" {
 		return errors.New("invalid triage status")
 	}
@@ -329,7 +333,7 @@ func (s *Store) Triage(id, status string) error {
 	next[id] = status
 	nextState := s.data
 	nextState.Triage = next
-	nextState.Audit = append(append([]Audit(nil), nextState.Audit...), Audit{At: time.Now().UTC(), Action: "finding." + status, Object: id})
+	nextState.Audit = append(append([]Audit(nil), nextState.Audit...), Audit{At: time.Now().UTC(), Action: "finding." + status, Object: id, Actor: actor})
 	if len(nextState.Audit) > 500 {
 		nextState.Audit = nextState.Audit[len(nextState.Audit)-500:]
 	}

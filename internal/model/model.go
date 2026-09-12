@@ -25,21 +25,35 @@ type Identity struct {
 }
 
 type Process struct {
-	Key          string   `json:"key"`
-	Identity     Identity `json:"identity"`
-	PID          int      `json:"pid"`
-	PPID         int      `json:"ppid"`
-	Name         string   `json:"name"`
-	State        string   `json:"state"`
-	UID          *uint64  `json:"uid,omitempty"`
-	Threads      uint64   `json:"threads"`
-	CPUTicks     uint64   `json:"cpu_ticks"`
-	CPUPercent   *float64 `json:"cpu_percent,omitempty"`
-	RSSBytes     uint64   `json:"rss_bytes"`
-	VirtualBytes uint64   `json:"virtual_bytes"`
-	ReadBytes    *uint64  `json:"read_bytes,omitempty"`
-	WriteBytes   *uint64  `json:"write_bytes,omitempty"`
-	ContainerID  string   `json:"container_id,omitempty"`
+	Key          string      `json:"key"`
+	Identity     Identity    `json:"identity"`
+	PID          int         `json:"pid"`
+	PPID         int         `json:"ppid"`
+	Name         string      `json:"name"`
+	State        string      `json:"state"`
+	UID          *uint64     `json:"uid,omitempty"`
+	Threads      uint64      `json:"threads"`
+	CPUTicks     uint64      `json:"cpu_ticks"`
+	CPUPercent   *float64    `json:"cpu_percent,omitempty"`
+	RSSBytes     uint64      `json:"rss_bytes"`
+	VirtualBytes uint64      `json:"virtual_bytes"`
+	ReadBytes    *uint64     `json:"read_bytes,omitempty"`
+	WriteBytes   *uint64     `json:"write_bytes,omitempty"`
+	ContainerID  string      `json:"container_id,omitempty"`
+	Executable   *Executable `json:"executable,omitempty"`
+}
+
+// Executable describes the file currently mapped as /proc/PID/exe. Build fields
+// are embedded publisher metadata, not proof of source provenance.
+type Executable struct {
+	Path      string `json:"path"`
+	SHA256    string `json:"sha256,omitempty"`
+	GoVersion string `json:"go_version,omitempty"`
+	Module    string `json:"module,omitempty"`
+	Version   string `json:"version,omitempty"`
+	Revision  string `json:"revision,omitempty"`
+	Modified  bool   `json:"modified,omitempty"`
+	Coverage  string `json:"coverage"`
 }
 
 type Call struct {

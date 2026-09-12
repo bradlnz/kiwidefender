@@ -52,6 +52,7 @@ type Audit struct {
 	At     time.Time `json:"at"`
 	Action string    `json:"action"`
 	Object string    `json:"object"`
+	Actor  string    `json:"actor,omitempty"`
 }
 type state struct {
 	Version    int                  `json:"version"`
@@ -74,6 +75,7 @@ type Store struct {
 	data        state
 	failed      bool
 	index       *SearchIndex
+	indexKind   string
 	db          *couchDB
 }
 

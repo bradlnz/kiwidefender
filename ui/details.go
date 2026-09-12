@@ -166,6 +166,10 @@ func (c *Root) ShowRuntime(kind string, r Object) {
 	var fields [][2]string
 	switch kind {
 	case "processes":
+		x := r.Obj("executable")
+		for _, f := range [][2]string{{"Executable", "path"}, {"Binary SHA256", "sha256"}, {"Go runtime", "go_version"}, {"Module", "module"}, {"Build version", "version"}, {"Source revision (embedded)", "revision"}, {"Executable coverage", "coverage"}} {
+			m.Fields = append(m.Fields, [2]string{f[0], display(x, f[1])})
+		}
 		fields = [][2]string{{"Process key", "key"}, {"Name", "name"}, {"State", "state"}, {"PID", "pid"}, {"Parent PID", "ppid"}, {"User ID", "uid"}, {"CPU ticks", "cpu_ticks"}, {"Threads", "threads"}, {"Container ID", "container_id"}}
 		for _, f := range [][2]string{{"Resident memory", "rss_bytes"}, {"Virtual memory", "virtual_bytes"}, {"Disk read", "read_bytes"}, {"Disk written", "write_bytes"}} {
 			value := "Not observed"

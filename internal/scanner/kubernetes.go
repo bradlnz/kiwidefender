@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -69,8 +70,16 @@ func Kubernetes(input io.Reader, cluster string, scannedAt time.Time, version st
 				return nil, errors.New("Kubernetes result exceeds field limits")
 			}
 			for _, p := range result.Packages {
-				if p.Name == "" || p.Version == "" || len(p.Name) > 256 || len(p.Version) > 256 || len(p.Arch) > 64 {
+				if p.Name == "" || len(p.Name) > 256 || len(p.Version) > 256 || len(p.Arch) > 64 {
 					return nil, errors.New("invalid Kubernetes package")
+				}
+				// Trivy can inventory Go main modules without an embedded version.
+				if p.Version == "" {
+					p.Version = "unknown"
+					warning := "Trivy reported packages without versions; their installed versions are unknown"
+					if !slices.Contains(report.Warnings, warning) {
+						report.Warnings = append(report.Warnings, warning)
+					}
 				}
 				report.Inventory = append(report.Inventory, Package{Name: p.Name, Version: p.Version, Architecture: p.Arch, Manager: result.Type, Target: result.Target})
 			}

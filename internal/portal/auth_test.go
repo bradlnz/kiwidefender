@@ -10,6 +10,53 @@ import (
 	"testing"
 )
 
+func TestLANLoginRequiresTLSAndPreservesOriginChecks(t *testing.T) {
+	store := testStore(t)
+	if err := store.SetupUser("admin", "secure-test-password"); err != nil {
+		t.Fatal(err)
+	}
+	for _, config := range [][2]string{{"http://192.168.1.2:4320", "users"}, {"https://192.168.1.2:4320", "local"}, {"https://192.168.1.2:4320", "token"}} {
+		if s, err := NewServerWithAuth(store, NewEvents(t.TempDir()), strings.Repeat("t", 64), config[0], config[1]); err == nil {
+			s.Close()
+			t.Fatal("unsafe LAN configuration accepted", config)
+		}
+	}
+	s, err := NewServerWithAuth(store, NewEvents(t.TempDir()), "", "https://192.168.1.2:4320", "users")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, origin := range []string{"https://evil.invalid", s.origin} {
+		r := httptest.NewRequest("POST", s.origin+"/api/login", strings.NewReader(`{"username":"admin","password":"secure-test-password"}`))
+		r.RemoteAddr = "192.168.1.100:12345"
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Origin", origin)
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		if origin != s.origin {
+			if w.Code != 403 {
+				t.Fatal("cross-origin login accepted", w.Code)
+			}
+			continue
+		}
+		if w.Code != 200 || len(w.Result().Cookies()) != 1 || !w.Result().Cookies()[0].Secure || !w.Result().Cookies()[0].HttpOnly {
+			t.Fatal("secure LAN login failed", w.Code, w.Body.String())
+		}
+	}
+	r := httptest.NewRequest("GET", s.origin+"/api/overview", nil)
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, r)
+	if w.Code != 401 {
+		t.Fatal("unauthenticated LAN access accepted", w.Code)
+	}
+	r.Host = "evil.invalid:4320"
+	w = httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, r)
+	if w.Code != 403 {
+		t.Fatal("unexpected Host accepted", w.Code)
+	}
+}
+
 func TestFirstUserSetupIsLocalAndOneTime(t *testing.T) {
 	store := testStore(t)
 	s, err := NewServerWithAuth(store, NewEvents(t.TempDir()), "", "http://127.0.0.1:4320", "users")

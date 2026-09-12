@@ -2,12 +2,14 @@ package portal
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"strings"
 	"time"
 
+	"github.com/bradlnz/kiwidefender/internal/detection"
 	"github.com/bradlnz/kiwidefender/internal/docker"
 	"github.com/bradlnz/kiwidefender/internal/ingest"
 	"github.com/bradlnz/kiwidefender/internal/model"
@@ -60,10 +62,27 @@ func (s *Store) ApplyEvents(b []byte, appliance string) error {
 		}
 		var value any
 		switch e.Kind {
+		case "security.indicator":
+			var indicator detection.Indicator
+			if strictJSON(e.Data, &indicator) != nil || !detection.Valid(indicator) {
+				return errors.New("invalid security indicator")
+			}
+			value = indicator
 		case "process.observed", "process.sample":
 			var p model.Process
 			if strictJSON(e.Data, &p) != nil || p.Key == "" || len(p.Key) > 128 || len(p.Name) > 256 || p.PID < 0 || p.PPID < 0 || len(p.ContainerID) > 128 {
 				return errors.New("invalid process")
+			}
+			if x := p.Executable; x != nil {
+				_, hashErr := hex.DecodeString(x.SHA256)
+				if len(x.Path) > 4096 || len(x.GoVersion) > 512 || len(x.Module) > 512 || len(x.Version) > 512 || len(x.Revision) > 512 || (x.SHA256 != "" && (len(x.SHA256) != 64 || hashErr != nil)) {
+					return errors.New("invalid executable metadata")
+				}
+				switch x.Coverage {
+				case "unavailable", "size_limit", "binary_only", "go_build_metadata", "changed_during_read":
+				default:
+					return errors.New("invalid executable coverage")
+				}
 			}
 			value = p
 		case "process.disappeared":

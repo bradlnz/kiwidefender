@@ -35,7 +35,8 @@ func main() {
 	}
 }
 func run() error {
-	listen := flag.String("listen", "127.0.0.1:4320", "literal loopback address for the local portal")
+	listen := flag.String("listen", "127.0.0.1:4320", "literal IP:port; non-loopback access requires TLS and users authentication")
+	publicOrigin := flag.String("public-origin", "", "exact HTTPS browser origin when accessed through a port forward")
 	stateDir := flag.String("state-dir", "./portal-data", "private portal state directory; separate from collector data")
 	eventsDir := flag.String("events-dir", "./data", "collector JSONL directory (read-only access)")
 	tokenFile := flag.String("admin-token-file", "", "private portal administrator token file; not the ingestion token")
@@ -60,8 +61,11 @@ func run() error {
 		return nil
 	}
 	host, _, err := net.SplitHostPort(*listen)
-	if err != nil || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
-		return errors.New("portal must listen on a literal loopback IP; use an SSH tunnel for remote access")
+	if err != nil || net.ParseIP(host) == nil || net.ParseIP(host).IsUnspecified() || net.ParseIP(host).IsMulticast() {
+		return errors.New("portal must listen on a concrete literal IP and port")
+	}
+	if (!net.ParseIP(host).IsLoopback() || *publicOrigin != "") && (*tlsCert == "" || *tlsKey == "" || *authMode != "users") {
+		return errors.New("LAN access requires TLS and users authentication")
 	}
 	if (*tlsCert == "") != (*tlsKey == "") {
 		return errors.New("both TLS certificate and key are required")
@@ -149,7 +153,14 @@ func run() error {
 		scheme = "https"
 	}
 	events := portal.NewEvents(eventsAbs)
-	app, err := portal.NewServerWithAuth(store, events, admin, scheme+"://"+listener.Addr().String(), *authMode)
+	origin := scheme + "://" + listener.Addr().String()
+	if *publicOrigin != "" {
+		if !strings.HasPrefix(*publicOrigin, "https://") {
+			return errors.New("public-origin requires HTTPS")
+		}
+		origin = *publicOrigin
+	}
+	app, err := portal.NewServerWithAuth(store, events, admin, origin, *authMode)
 	if err != nil {
 		return err
 	}

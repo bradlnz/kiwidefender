@@ -134,24 +134,21 @@ func buildIndex(snapshot state, kind string) *SearchIndex {
 // Published states and indexes are immutable. Build/search outside the data lock
 // so slow indexing cannot block authentication or telemetry ingestion.
 func (s *Store) searchIndex(kind string) *SearchIndex {
-	if kind != "" {
-		s.mu.RLock()
-		snapshot := s.data
-		s.mu.RUnlock()
-		return buildIndex(snapshot, kind)
-	}
 	s.indexMu.Lock()
 	defer s.indexMu.Unlock()
 	s.mu.RLock()
-	x, snapshot, revision := s.index, s.data, s.revision
+	x, cachedKind, snapshot, revision := s.index, s.indexKind, s.data, s.revision
 	s.mu.RUnlock()
-	if x != nil {
+	if x != nil && (cachedKind == "" || cachedKind == kind) {
 		return x
 	}
-	x = buildIndex(snapshot, "")
+	// ponytail: cache one query kind; use a bounded multi-kind cache if switching
+	// views becomes a measured bottleneck. Avoid retaining duplicate full indexes.
+	x = buildIndex(snapshot, kind)
 	s.mu.Lock()
 	if s.revision == revision {
 		s.index = x
+		s.indexKind = kind
 	}
 	s.mu.Unlock()
 	return x
@@ -287,7 +284,7 @@ func retained(records []Document, now time.Time) []Document {
 		counts := map[string]int{}
 		for i := len(out) - 1; i >= 0; i-- {
 			d := out[i]
-			if (d.Kind == "agent.call" || d.Kind == "os.package.changed") && counts[d.Kind] < 1000 {
+			if (d.Kind == "agent.call" || d.Kind == "os.package.changed" || d.Kind == "security.indicator") && counts[d.Kind] < 1000 {
 				keep[d.ID] = true
 				counts[d.Kind]++
 			}

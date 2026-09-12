@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -121,5 +122,59 @@ func TestRuntimeDedupValidationRetentionAndCredentialReload(t *testing.T) {
 	}
 	if len(handler.tokens) != 1 {
 		t.Fatal("failed reload destroyed credentials")
+	}
+}
+
+func TestFilteredIndexCacheAndInvalidation(t *testing.T) {
+	s := testStore(t)
+	scan, err := ParseReport(nativeReport("cache-test"), "node-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ApplyScan(scan); err != nil {
+		t.Fatal(err)
+	}
+	first := s.searchIndex("finding")
+	if s.searchIndex("finding") != first {
+		t.Fatal("filtered index rebuilt")
+	}
+	fs, _, _ := s.Findings()
+	if err := s.Triage(fs[0].ID, "resolved"); err != nil {
+		t.Fatal(err)
+	}
+	result, err := s.Search(url.Values{"kind": {"finding"}, "status": {"resolved"}})
+	if err != nil || result.Total != 1 {
+		t.Fatal("stale triage cache", result, err)
+	}
+	if s.searchIndex("finding") == first {
+		t.Fatal("mutation did not invalidate cache")
+	}
+	if result, err := s.Search(url.Values{"kind": {"scan"}}); err != nil || result.Total != 1 {
+		t.Fatal("wrong kind cached", result, err)
+	}
+	all := s.searchIndex("")
+	if s.searchIndex("finding") != all {
+		t.Fatal("full index was not reused")
+	}
+}
+
+func BenchmarkFilteredSearch(b *testing.B) {
+	s := &Store{}
+	for i := 0; i < 10000; i++ {
+		s.data.Records = append(s.data.Records, Document{ID: strconv.Itoa(i), Kind: "process.sample", ApplianceID: "node-a", ObservedAt: time.Now(), Data: json.RawMessage(`{"name":"worker","pid":42}`)})
+	}
+	q := url.Values{"kind": {"process.sample"}, "appliance": {"node-a"}, "limit": {"25"}}
+	for _, cached := range []bool{false, true} {
+		b.Run(strconv.FormatBool(cached), func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if !cached {
+					s.index = nil
+				}
+				if _, err := s.Search(q); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }
