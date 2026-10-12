@@ -210,6 +210,8 @@ func (db *couchDB) load() error {
 					return errors.New("invalid CouchDB event")
 				}
 				records = append(records, record)
+			case d.ID == "blob-ghidra.enc":
+				// Preserve the retired vault for rollback without enabling Ghidra.
 			case d.ID == "blob-users.json":
 				db.initial["users.json"] = d.Data
 			case d.ID == "blob-providers.enc":

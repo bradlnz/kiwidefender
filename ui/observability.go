@@ -169,18 +169,10 @@ func (c *Root) showTrace(trace Object) {
 		}
 		data := object(v)
 		spans := data.List("spans")
-		m.Description = "Retained spans ordered by start time. Missing parents indicate incomplete capture or retention."
+		m.Description = "Retained spans grouped by parent, with siblings ordered by start time. Missing parents indicate incomplete capture or retention."
 		m.Fields = [][2]string{{"Appliance", trace.Text("appliance_id")}, {"Retained spans", fmt.Sprint(data["total"])}}
-		p := panel("Trace spans", "Start offsets share the first retained span as their origin.", "Operation / name", "Start +", "Duration", "Status", "Span / parent", "Details")
-		var start time.Time
-		for i, span := range spans {
-			at, _ := time.Parse(time.RFC3339Nano, span.Text("started_at"))
-			end, _ := time.Parse(time.RFC3339Nano, span.Text("ended_at"))
-			if i == 0 {
-				start = at
-			}
-			p.Rows = append(p.Rows, []Cell{lines(span.Text("operation"), span.Text("name")), text(fmt.Sprintf("%.1f ms", float64(at.Sub(start))/float64(time.Millisecond))), text(fmt.Sprintf("%.1f ms", float64(end.Sub(at))/float64(time.Millisecond))), badge(span.Text("status")), lines(span.Text("span_id"), fallback(span.Text("parent_span_id"), "Root span")), inspect("Inspect span", func() { c.ShowRuntime("calls", span) })})
-		}
+		p := panel("Trace tree", "Expand a request to follow its child calls. Select a span to inspect its query and metadata.")
+		p.TraceRoots = traceTree(spans, func(span Object) { c.ShowRuntime("calls", span) })
 		if data.Number("total") > float64(len(spans)) {
 			p.Lines = []string{"Showing the first 200 spans of this trace."}
 		}

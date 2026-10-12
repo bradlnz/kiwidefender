@@ -958,3 +958,9 @@ td button { padding: 3px 8px; font-size: 11px; min-height: 26px; white-space: no
 .resource-nav small { flex-shrink: 0; color: var(--muted); }
 .cluster-results { min-width: 0; display: grid; gap: 16px; }
 @media (max-width: 900px) { .cluster-console { grid-template-columns: minmax(0, 1fr); } .resource-nav { position: static; display: flex; overflow: auto; gap: 6px; } .resource-nav .nav-label { display: none; } .resource-nav button { width: auto; flex: 0 0 auto; } }
+
+.trace-tree{list-style:none;padding-left:1.1rem;margin:.3rem 0;border-left:1px solid var(--border,#cbd5e1)}
+.trace-tree li{margin:.3rem 0;min-width:0}.trace-tree summary{cursor:pointer;padding:.45rem .25rem;overflow-wrap:anywhere}
+.trace-tree small{margin-left:.6rem;color:var(--muted,#64748b)}.trace-tree button{max-width:100%;white-space:normal;text-align:left;overflow-wrap:anywhere}
+.trace-tree .trace-leaf{display:flex;align-items:baseline;gap:.4rem;width:100%;padding:.45rem .6rem}
+.trace-tree .trace-error{color:#b42318}.trace-tree .trace-note{display:block;font-size:.8rem}

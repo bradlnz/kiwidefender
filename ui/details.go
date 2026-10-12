@@ -231,6 +231,17 @@ func (c *Root) showRuntime(kind string, r Object) {
 		m.Gauges = append(m.Gauges, g)
 	case "calls":
 		m.Description = "Correlation uses self-reported identity, not attestation. Prompts, arguments and tool outputs are not collected."
+		attributes := r.Obj("otel_attributes")
+		if query := attributes.Text("db.query.text"); query != "" {
+			p := panel("Database query", "Exported query shape, limited to 2 KiB. Applications must redact values before export.")
+			p.Code = query
+			m.Panels = append(m.Panels, p)
+		}
+		for _, key := range []string{"security.action", "security.ruleset", "security.matched_rule", "security.payload_inspection", "db.system", "db.system.name", "db.name", "db.namespace", "db.operation", "db.operation.name", "db.sql.table", "db.collection.name", "db.response.returned_rows", "db.response.affected_rows", "server.address", "server.port", "net.peer.name", "net.peer.port", "http.method", "http.request.method", "http.route", "http.status_code", "http.response.status_code"} {
+			if value := attributes.Text(key); value != "" {
+				m.Fields = append(m.Fields, [2]string{key, value})
+			}
+		}
 		fields = [][2]string{{"Service", "service"}, {"Service namespace", "service_namespace"}, {"Span kind", "span_kind"}, {"Operation", "operation"}, {"Name", "name"}, {"Agent", "agent"}, {"Tool", "tool"}, {"Provider", "provider"}, {"Model", "model"}, {"Status", "status"}, {"Error type", "error_type"}, {"Input tokens", "input_tokens"}, {"Output tokens", "output_tokens"}, {"Attempt", "attempt"}, {"Trace ID", "trace_id"}, {"Span ID", "span_id"}, {"Parent span ID", "parent_span_id"}, {"Call key", "call_key"}, {"Matched process", "matched_process"}, {"Matched container", "matched_container"}, {"Correlation", "correlation"}}
 		m.Fields = append(m.Fields, [2]string{"Started", stamp(r.Text("started_at"))}, [2]string{"Completed", stamp(r.Text("ended_at"))}, [2]string{"Duration", fmt.Sprintf("%.1f ms", r.Number("duration_ns")/1e6)})
 	}

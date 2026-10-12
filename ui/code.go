@@ -20,8 +20,8 @@ func (c *Root) returnCodeAnalysis() {
 }
 
 func (c *Root) codeAnalysis() {
-	c.Title = "Analyze the code in a folder."
-	c.Description = "Source files, security issues, bugs and maintainability findings from local static analysis."
+	c.Title = "Inspect code from agents and containers."
+	c.Description = "Source files, security issues, bugs and maintainability findings reported by source scan workers."
 	projects := panel("Analyzed folders", "Select a folder to explore its source files and issues.", "Folder / appliance", "Source files", "Last analysis", "Results")
 	var selected Object
 	for _, scan := range c.Data.List("scans") {
@@ -42,7 +42,7 @@ func (c *Root) codeAnalysis() {
 	}
 	c.Panels = append(c.Panels, projects)
 	if len(projects.Rows) == 0 {
-		projects.Empty, projects.Hint = "No folders analyzed", "Choose a folder above and select Analyze folder."
+		projects.Empty, projects.Hint = "No folders analyzed", "Configure source scans on an agent or container worker to send reports here."
 	}
 	if c.Modal == nil || !c.Modal.Analysis {
 		return

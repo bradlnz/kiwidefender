@@ -15,6 +15,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/bradlnz/kiwidefender/internal/detection"
 	"github.com/bradlnz/kiwidefender/internal/ingest"
 	"github.com/bradlnz/kiwidefender/internal/model"
 	"go.opentelemetry.io/collector/pdata/pcommon"
@@ -190,7 +191,30 @@ func decodeTraces(b []byte, media string, now time.Time) ([]model.Event, int64, 
 				}
 				key := hashID("otel", call.TraceID, call.SpanID)
 				recorded := model.RecordedCall{Call: call, CallKey: key, DurationNS: call.EndedAt.Sub(call.StartedAt).Nanoseconds(), Correlation: "OpenTelemetry resource metadata; not process attestation"}
+				recorded.OTelAttributes = otelSpanAttributes(span.Attributes())
 				events = append(events, model.Event{SchemaVersion: 1, ID: key, ObservedAt: call.EndedAt, Kind: "agent.call", Data: recorded})
+				if call.SpanKind == "server" {
+					attrs := recorded.OTelAttributes
+					status, _ := strconv.Atoi(attrs["http.response.status_code"])
+					if status == 0 {
+						status, _ = strconv.Atoi(attrs["http.status_code"])
+					}
+					indicator := detection.Indicator{Source: "application.http", Severity: "LOW", Status: status, Method: attrs["http.request.method"]}
+					if indicator.Method == "" {
+						indicator.Method = attrs["http.method"]
+					}
+					switch {
+					case attrs["security.action"] == "blocked":
+						indicator.Category, indicator.Rule = "http.request_blocked", attrs["security.matched_rule"]
+					case status == 401 || status == 403:
+						indicator.Category, indicator.Rule = "http.auth_failed", "http.access_denied"
+					case status >= 500:
+						indicator.Category, indicator.Rule, indicator.Severity = "http.server_error", "http.server_error", "INFO"
+					}
+					if indicator.Category != "" && detection.Valid(indicator) {
+						events = append(events, model.Event{SchemaVersion: 1, ID: hashID("http-security", call.TraceID, call.SpanID), ObservedAt: call.EndedAt, Kind: "security.indicator", Data: indicator})
+					}
+				}
 				spanEvents := span.Events()
 				count := 0
 				for n := 0; n < spanEvents.Len(); n++ {
@@ -279,6 +303,24 @@ func decodeExceptionLogs(b []byte, media string, now time.Time) ([]model.Event, 
 		}
 	}
 	return events, rejected, nil
+}
+
+// Only bounded diagnostic fields are retained; query parameters and headers are never selected.
+func otelSpanAttributes(attrs pcommon.Map) map[string]string {
+	out := map[string]string{}
+	for _, key := range []string{"security.action", "security.ruleset", "security.matched_rule", "security.payload_inspection", "db.system", "db.system.name", "db.name", "db.namespace", "db.operation", "db.operation.name", "db.sql.table", "db.collection.name", "db.response.returned_rows", "db.response.affected_rows", "server.address", "server.port", "net.peer.name", "net.peer.port", "http.method", "http.request.method", "http.route", "http.status_code", "http.response.status_code"} {
+		if value, ok := attrs.Get(key); ok && (value.Type() == pcommon.ValueTypeStr || value.Type() == pcommon.ValueTypeInt) {
+			out[key] = diagnosticText(value.AsString(), 128)
+		}
+	}
+	// Accept the current convention and the older name used by Ruby's PG instrumentation.
+	for _, key := range []string{"db.query.text", "db.statement"} {
+		if value, ok := attrs.Get(key); ok && value.Type() == pcommon.ValueTypeStr {
+			out["db.query.text"] = diagnosticText(value.Str(), 2048)
+			break
+		}
+	}
+	return out
 }
 
 func otelException(attrs pcommon.Map, at time.Time, service, namespace, trace, span, source string) model.Exception {

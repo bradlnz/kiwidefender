@@ -1,0 +1,15 @@
+<ul class="trace-tree">
+  <li vg-for="_, node := range c.Nodes">
+    <details vg-if="len(node.Children) > 0" :open="node.Expanded" @toggle='node.Expanded = event.PropBool("target", "open")'>
+      <summary :aria-label='"Toggle " + node.Span.Text("name")'><span vg-content='node.Span.Text("name")'></span><small vg-content="node.Timing"></small><small :class='labelBool(node.Span.Text("status") == "error", "trace-error", "")' vg-content='node.Span.Text("status")'></small></summary>
+      <button type="button" @click="node.Inspect()" :aria-label='"Inspect " + node.Span.Text("name")'>Inspect span</button>
+      <small vg-if='node.Note != ""' class="trace-note" vg-content="node.Note"></small>
+      <main:TraceTree vg-if="node.Expanded" :Nodes="node.Children"></main:TraceTree>
+    </details>
+    <button vg-if="len(node.Children) == 0" type="button" class="trace-leaf" @click="node.Inspect()" :aria-label='"Inspect " + node.Span.Text("name")'><span vg-content='node.Span.Text("name")'></span><small vg-content="node.Timing"></small><small :class='labelBool(node.Span.Text("status") == "error", "trace-error", "")' vg-content='node.Span.Text("status")'></small></button>
+    <small vg-if='len(node.Children) == 0 &amp;&amp; node.Note != ""' class="trace-note" vg-content="node.Note"></small>
+  </li>
+</ul>
+<script type="application/x-go">
+type TraceTree struct { Nodes []*TraceNode }
+</script>

@@ -44,11 +44,26 @@ not an assurance that a workload is safe.
 
 ```mermaid
 flowchart LR
-  A[Linux appliance A<br/>Collector + scanner] -->|HTTPS / unique token| P[Self-hosted portal<br/>Fleet index + RBAC]
-  B[Linux appliance B<br/>Collector + scanner] -->|HTTPS / unique token| P
-  P --> D[(Your CouchDB)]
-  U[Mac / Windows / Linux browser] -->|Local access or SSH tunnel| P
+  A[Linux agents and containers] -->|Inventory and source scan reports| P[KiwiDefender portal and OTLP ingest]
+  W[CtrlSignal web - DigitalOcean] -->|Requests, redacted SQL, HTTP spans| O[Central OTel collector - Proxmox VM 281]
+  J[Workers and control portal - VM 281] -->|Jobs, SQL and Redis spans| O
+  B[Storefront and admin browser] -->|CSRF-protected error reports| W
+  O -->|OTLP traces and exceptions, appliance token| P
+  O -->|Traces and metrics| G[Tempo and Prometheus - Grafana CT 120]
+  P --> D[(CouchDB)]
+  U[Operator browser] -->|Authenticated trace and query drill-down| P
 ```
+
+**Observability → Open trace → Inspect span** shows exported database query shapes,
+selected database/HTTP metadata, duration and parent span IDs. Applications must
+redact SQL values before export; CtrlSignal uses PostgreSQL obfuscation. Browser
+exceptions include bounded stacks linked to their page trace. See
+[OpenTelemetry ingestion](docs/opentelemetry.md) for field and retention limits.
+
+Code scanning analyzes source available to agents or container scan workers. It
+does not require Ghidra or binary decompilation. Kubernetes is not in the portal
+navigation; previously ingested cluster evidence is retained.
+
 
 The collector and scanner observe and report; they do not install patches or kill
 processes. Separate opt-in [application guards](docs/inline-protection.md)

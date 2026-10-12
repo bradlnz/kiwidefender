@@ -173,7 +173,7 @@ func (d *Detector) Observe(at time.Time, in Indicator) []Indicator {
 		return out
 	}
 	switch in.Category {
-	case "login.failed", "http.auth_failed":
+	case "http.request_blocked", "login.failed", "http.auth_failed":
 		if len(d.Failures) >= 4096 && len(d.Failures[key]) == 0 {
 			return out
 		}
@@ -207,11 +207,11 @@ func (d *Detector) Observe(at time.Time, in Indicator) []Indicator {
 }
 
 func Valid(x Indicator) bool {
-	if x.Source != "os.auth" && x.Source != "kubernetes.ingress" {
+	if x.Source != "os.auth" && x.Source != "kubernetes.ingress" && x.Source != "application.http" {
 		return false
 	}
 	switch x.Category {
-	case "login.failed", "login.accepted", "login.invalid_user", "privilege.denied", "privilege.command", "http.probe", "http.auth_failed", "http.server_error", "authentication.burst", "login.success_after_failures":
+	case "http.request_blocked", "login.failed", "login.accepted", "login.invalid_user", "privilege.denied", "privilege.command", "http.probe", "http.auth_failed", "http.server_error", "authentication.burst", "login.success_after_failures":
 	default:
 		return false
 	}

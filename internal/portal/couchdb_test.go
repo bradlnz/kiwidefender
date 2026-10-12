@@ -260,3 +260,41 @@ func TestReadsDuringCouchDBWrite(t *testing.T) {
 		t.Fatal("failed triage became visible")
 	}
 }
+
+func TestCouchDBRetiredGhidraVaultSurvivesLoadAndSave(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == "GET" {
+			fmt.Fprint(w, `{"rows":[{"id":"blob-ghidra.enc","doc":{"_id":"blob-ghidra.enc","_rev":"1-old","data":"c2VhbGVk"}}]}`)
+			return
+		}
+		var body struct {
+			Docs []couchDocument `json:"docs"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		results := []map[string]string{}
+		for _, doc := range body.Docs {
+			if doc.ID == "blob-ghidra.enc" {
+				t.Error("retired vault was modified")
+			}
+			results = append(results, map[string]string{"id": doc.ID, "rev": "1-new"})
+		}
+		json.NewEncoder(w).Encode(results)
+	}))
+	defer server.Close()
+	db := &couchDB{url: server.URL, client: server.Client(), known: map[string]couchVersion{}, initial: map[string][]byte{}}
+	if err := db.load(); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := db.initial["ghidra.enc"]; ok {
+		t.Fatal("retired vault was activated")
+	}
+	if err := db.saveState(state{Version: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if db.known["blob-ghidra.enc"].rev != "1-old" {
+		t.Fatal("retired vault was lost")
+	}
+}

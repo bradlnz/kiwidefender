@@ -81,10 +81,11 @@ type Call struct {
 
 type RecordedCall struct {
 	Call
-	CallKey          string `json:"call_key"`
-	DurationNS       int64  `json:"duration_ns"`
-	MatchedProcess   string `json:"matched_process,omitempty"`
-	MatchedContainer string `json:"matched_container,omitempty"`
+	OTelAttributes   map[string]string `json:"otel_attributes,omitempty"`
+	CallKey          string            `json:"call_key"`
+	DurationNS       int64             `json:"duration_ns"`
+	MatchedProcess   string            `json:"matched_process,omitempty"`
+	MatchedContainer string            `json:"matched_container,omitempty"`
 	// Correlation is a lookup of self-reported metadata, not caller attestation.
 	Correlation string `json:"correlation"`
 }

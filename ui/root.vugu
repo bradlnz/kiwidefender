@@ -42,7 +42,7 @@
         </form>
         <iframe vg-if='c.Signed &amp;&amp; c.Data != nil &amp;&amp; c.View == "graph"' class="graph-frame" title="Dependency graph canvas" src="/graph/"></iframe>
         <main:Users vg-if='c.View == "users" &amp;&amp; c.Admin() &amp;&amp; c.Data != nil' :App="c"></main:Users>
-        <main:Repositories vg-if='c.View == "code" &amp;&amp; c.Operate() &amp;&amp; c.Data != nil' :App="c"></main:Repositories>
+        <main:Repositories vg-if='c.View == "code" &amp;&amp; c.Operate() &amp;&amp; c.Data != nil &amp;&amp; c.Data.Obj("integrations").Bool("repositories_enabled")' :App="c"></main:Repositories>
         <main:Skeleton vg-if='c.SearchBusy &amp;&amp; c.Result == nil &amp;&amp; !(c.View == "index" &amp;&amp; c.Advanced)' :Label="c.SearchLoadingLabel()"></main:Skeleton>
         <main:Cluster vg-if='c.View == "kubernetes" &amp;&amp; c.Data != nil' :App="c"></main:Cluster>
         <div vg-if='c.View != "kubernetes"' :class="c.PanelClass()" :hidden='c.View == "index" &amp;&amp; c.Advanced'><main:Panel vg-for="_, panel := range c.Panels" :Data="panel"></main:Panel></div>

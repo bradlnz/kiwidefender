@@ -79,7 +79,15 @@ are audited and persist across restarts with both local and CouchDB storage.
 These are retained-history counts, not lifetime totals. Issues disappear when
 their events expire; stale statuses are pruned on the next issue status change.
 
-Only selected service, trace, span and exception metadata is retained. Arbitrary
+Selected service, trace, span and exception metadata is retained, along with an
+allowlist of database system/name/operation/table/row counts, peer address/port,
+and HTTP method/route/status attributes. `db.query.text` (or legacy `db.statement`)
+is retained as `otel_attributes.db.query.text`, up to 2 KiB; other selected values
+are capped at 128 bytes. Instrumented apps MUST obfuscate SQL values before export;
+the portal does not parse SQL. Request bodies, headers, bind parameters and
+arbitrary attributes are excluded. Query details appear under **Observability →
+Open trace → Inspect span**, together with duration and parent IDs. Older retained
+spans have no query text if it was previously omitted. Arbitrary
 resource/span attributes, request bodies, links and non-exception span events
 are not stored. Diagnostic text is rendered as text. Informational logs are
 rejected through OTLP partial-success responses; filter them upstream if the
