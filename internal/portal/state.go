@@ -55,12 +55,13 @@ type Audit struct {
 	Actor  string    `json:"actor,omitempty"`
 }
 type state struct {
-	Version    int                  `json:"version"`
-	Scans      []Scan               `json:"scans"`
-	Triage     map[string]string    `json:"triage"`
-	Audit      []Audit              `json:"audit"`
-	Records    []Document           `json:"records,omitempty"`
-	Appliances map[string]Appliance `json:"appliances,omitempty"`
+	ExceptionTriage map[string]ExceptionReview `json:"exception_triage,omitempty"`
+	Version         int                        `json:"version"`
+	Scans           []Scan                     `json:"scans"`
+	Triage          map[string]string          `json:"triage"`
+	Audit           []Audit                    `json:"audit"`
+	Records         []Document                 `json:"records,omitempty"`
+	Appliances      map[string]Appliance       `json:"appliances,omitempty"`
 }
 type Store struct {
 	sqlMu       sync.Mutex
@@ -129,7 +130,7 @@ func openStore(dir string, key []byte, db *couchDB) (*Store, error) {
 			total += len(scan.Findings)
 			packages += len(scan.Inventory)
 		}
-		if total > maxFindings || packages > maxPackages || len(s.data.Triage) > maxFindings {
+		if total > maxFindings || packages > maxPackages || len(s.data.Triage) > maxFindings || len(s.data.ExceptionTriage) > 50000 {
 			return nil, errors.New("portal state exceeds limits")
 		}
 		if s.data.Triage == nil {

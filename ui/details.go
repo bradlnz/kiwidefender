@@ -8,6 +8,7 @@ import (
 )
 
 type ModalData struct {
+	ExceptionIssue                                                                         Object
 	SourceTree                                                                             *FileNode
 	Packages                                                                               bool
 	Parent                                                                                 *ModalData

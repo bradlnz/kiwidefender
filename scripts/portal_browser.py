@@ -103,8 +103,22 @@ def main():
             assert "stack_trace" not in telemetry["recent_exceptions"][0]
             page.get_by_label("Filter recent exceptions").fill("checkout")
             expect(exceptions.locator("tbody tr")).to_have_count(1)
+            issues = page.locator("#content section.card").filter(has=page.get_by_role("heading", name="Exception issues", exact=True))
+            expect(issues.locator("tbody tr")).to_have_count(1)
+            issues.get_by_role("button", name="Open issue", exact=True).click()
+            expect(page.get_by_role("heading", name="Recent occurrences", exact=True)).to_be_visible()
+            page.get_by_label("Issue status", exact=True).select_option("resolved")
+            page.get_by_role("button", name="Save issue status", exact=True).click()
+            expect(page.locator("#detail")).not_to_be_visible()
+            expect(issues.locator("tbody tr")).to_contain_text("resolved")
+            # A distinct, later occurrence reopens the same issue.
+            otlp["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["events"][0]["timeUnixNano"] = str(time.time_ns())
+            assert h.ingest(otlp, path="/v1/traces")[0] == 200
+            page.get_by_role("button", name="Update charts", exact=True).click()
+            expect(issues.locator("tbody tr")).to_contain_text("open (regressed)")
+            issues.get_by_role("button", name="Open issue", exact=True).click()
             with page.expect_response(lambda r: "/api/observability/exception?" in r.url):
-                exceptions.get_by_role("button", name="Inspect exception", exact=True).click()
+                page.locator("#detail").get_by_role("button", name="Inspect exception", exact=True).first.click()
             expect(page.get_by_role("heading", name="Stack trace", exact=True)).to_be_visible()
             expect(page.locator("#detail pre")).to_contain_text("app.go:42")
             assert page.evaluate("window.pwned === undefined")

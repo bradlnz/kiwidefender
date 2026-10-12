@@ -474,6 +474,22 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request, key [32]byte, ses
 		jsonResponse(w, 200, map[string]any{"integrations": map[string]any{"mcp_url": s.MCPResource, "repositories_enabled": s.repositories != nil}, "storage_healthy": s.store.Healthy(), "summary": summary, "findings": f, "scans": scans, "audit": audit, "providers": s.providers(), "telemetry": telemetry, "observability": observability, "appliances": s.store.Appliances()})
 	case "GET /api/observability/exception":
 		s.observabilityException(w, r)
+	case "GET /api/observability/issue":
+		s.observabilityIssue(w, r)
+	case "POST /api/observability/issues/triage":
+		var input struct {
+			ID        string `json:"id"`
+			Appliance string `json:"appliance"`
+			Status    string `json:"status"`
+		}
+		if !decode(w, r, &input, 2048) {
+			return
+		}
+		if err := s.store.TriageException(input.ID, input.Appliance, input.Status, sess.user.Username); err != nil {
+			problem(w, 409, "exception status could not be saved; refresh the issue and check the status")
+			return
+		}
+		jsonResponse(w, 200, map[string]bool{"saved": true})
 	case "GET /api/observability/trace":
 		s.observabilityTrace(w, r)
 	case "GET /api/code/snippet":

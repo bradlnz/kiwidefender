@@ -179,6 +179,8 @@ func TestLocalLoginAndRoleEnforcement(t *testing.T) {
 			{"POST", "/api/users", role == "admin"}, {"POST", "/api/providers", role == "admin"},
 			{"POST", "/api/providers/test", role == "admin"}, {"POST", "/api/findings/explain", role != "viewer"},
 			{"POST", "/api/findings/triage", role != "viewer"},
+			{"GET", "/api/observability/issue", true},
+			{"POST", "/api/observability/issues/triage", role != "viewer"},
 		} {
 			got := requestServer(u, route.method, route.path, map[string]string{}, cookie, identity.CSRF)
 			if (got.Code != 403) != route.allowed {

@@ -10,6 +10,10 @@
     <div class="detail-list"><div vg-for="_, field := range c.Content().Fields" class="detail-row"><span vg-content="field[0]"></span><strong vg-content="field[1]"></strong></div></div>
     <a vg-if='c.Content().URL != ""' :href="c.Content().URL" target="_blank" rel="noopener noreferrer">Open source advisory ↗</a>
     <main:Panel vg-if="!c.Content().Analysis" vg-for="_, panel := range c.Content().Panels" :Data="panel"></main:Panel>
+    <div vg-if="c.Content().ExceptionIssue != nil &amp;&amp; c.App.Operate()">
+      <div class="inline-actions"><label for="exception-status">Issue status</label><select id="exception-status" .value="c.Content().Status" @change='c.Content().Status = event.PropString("target", "value")'><option value="open">open</option><option value="resolved">resolved</option><option value="ignored">ignored</option></select><button class="primary" :disabled="c.Content().Busy" @click="c.App.SaveExceptionStatus()">Save issue status</button></div>
+      <p class="small">Resolved issues reopen when an occurrence is reported with a timestamp after resolution. Ignored issues stay ignored.</p>
+    </div>
     <div vg-if="c.Content().Finding != nil &amp;&amp; !c.App.Operate()" class="notice">Your account has read-only access to this finding.</div>
     <div vg-if="c.Content().Finding != nil &amp;&amp; c.App.Operate()">
       <div class="inline-actions"><label>Review status</label><select aria-label="Finding triage status" .value="c.Content().Status" @change='c.Content().Status = event.PropString("target", "value")'><option vg-for="_, status := range statuses" :value="status" vg-content="status"></option></select><button class="primary" :disabled="c.Content().Busy" @click="c.App.SaveTriage()">Save status</button></div>

@@ -84,8 +84,10 @@ type ObservedException struct {
 }
 
 type Observability struct {
-	Exceptions       int                 `json:"exceptions"`
-	RecentExceptions []ObservedException `json:"recent_exceptions"`
+	ExceptionIssues     []ExceptionIssue    `json:"exception_issues"`
+	ExceptionIssueCount int                 `json:"exception_issue_count"`
+	Exceptions          int                 `json:"exceptions"`
+	RecentExceptions    []ObservedException `json:"recent_exceptions"`
 	CallMetrics
 	From            time.Time             `json:"from"`
 	To              time.Time             `json:"to"`
@@ -132,9 +134,13 @@ func callFromDocument(d Document) (model.RecordedCall, bool) {
 // Aggregation uses the retained event snapshot, never a fabricated sample for missing data.
 func (s *Store) Observability(now time.Time, window time.Duration, appliance string) Observability {
 	s.mu.RLock()
-	records := s.data.Records
+	records, reviews := s.data.Records, s.data.ExceptionTriage
 	s.mu.RUnlock()
-	return aggregateObservability(records, now, window, appliance)
+	out := aggregateObservability(records, now, window, appliance)
+	issues := exceptionIssues(records, reviews, out.From, now, appliance)
+	out.ExceptionIssueCount = len(issues)
+	out.ExceptionIssues = issues[:min(len(issues), 50)]
+	return out
 }
 
 func aggregateObservability(records []Document, now time.Time, window time.Duration, appliance string) Observability {

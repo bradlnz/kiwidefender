@@ -60,3 +60,7 @@ func (c *Root) ReturnCodeAnalysis() {
 func (c *Root) ShowException(ex Object) {
 	c.prepareDetail("Exception details", func() { c.showException(ex) })
 }
+
+func (c *Root) ShowExceptionIssue(issue Object) {
+	c.prepareDetail("Exception issue", func() { c.showExceptionIssue(issue) })
+}

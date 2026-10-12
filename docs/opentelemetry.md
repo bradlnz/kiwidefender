@@ -62,6 +62,23 @@ Related-trace navigation uses retained data, so a trace can contain exceptions
 without retained spans. Viewer accounts can inspect diagnostics; account and
 appliance authorization still apply.
 
+The **Exception issues** table groups repeated errors by appliance, service
+namespace/name, exception type and stack text with the exported message removed.
+Without a stack, grouping uses the exact message. Different stack locations or
+line numbers form separate issues; this does not perform source-map processing
+or cross-release frame normalization. The exception filter also filters the
+latest 50 issue groups. Counts and first/last seen in the table reflect the
+selected time range. Opening an issue shows its retained-history count and the
+latest 50 occurrences, each linking to its stack trace and related trace.
+
+Operators and admins can mark issues **open**, **resolved**, or **ignored**.
+A resolved issue reopens and shows a regression when an occurrence has an event
+timestamp after resolution; delayed older events and exporter retries do not
+reopen it. Ignored issues remain ignored until manually changed. Status changes
+are audited and persist across restarts with both local and CouchDB storage.
+These are retained-history counts, not lifetime totals. Issues disappear when
+their events expire; stale statuses are pruned on the next issue status change.
+
 Only selected service, trace, span and exception metadata is retained. Arbitrary
 resource/span attributes, request bodies, links and non-exception span events
 are not stored. Diagnostic text is rendered as text. Informational logs are

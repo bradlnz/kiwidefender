@@ -68,7 +68,76 @@ func (c *Root) observability() {
 		services.Empty = "No instrumented calls in this range"
 		services.Hint = "Infrastructure samples alone do not report application requests or traces."
 	}
-	c.Panels = append(c.Panels, services, c.tracePanel(o.List("traces")), c.exceptionPanel(o.List("recent_exceptions"), c.ExceptionQuery))
+	c.Panels = append(c.Panels, c.exceptionIssuePanel(o), services, c.tracePanel(o.List("traces")), c.exceptionPanel(o.List("recent_exceptions"), c.ExceptionQuery))
+}
+
+func (c *Root) exceptionIssuePanel(o Object) *PanelData {
+	p := panel("Exception issues", fmt.Sprintf("%d groups in this range; showing the 50 most recent. Counts and first/last seen reflect this range. Open an issue for retained history.", int(o.Number("exception_issue_count"))), "Type / message", "Service / appliance", "Occurrences", "First seen", "Last seen", "Status", "Details")
+	for _, issue := range o.List("exception_issues") {
+		if !strings.Contains(strings.ToLower(issue.Text("type")+" "+issue.Text("message")+" "+issue.Text("service")+" "+issue.Text("service_namespace")), strings.ToLower(c.ExceptionQuery)) {
+			continue
+		}
+		status := issue.Text("status")
+		if issue.Bool("regressed") {
+			status = "open (regressed)"
+		}
+		service := issue.Text("service")
+		if issue.Text("service_namespace") != "" {
+			service = issue.Text("service_namespace") + "/" + service
+		}
+		p.Rows = append(p.Rows, []Cell{lines(issue.Text("type"), issue.Text("message")), lines(service, issue.Text("appliance_id")), text(issue["count"]), text(stamp(issue.Text("first_seen"))), text(stamp(issue.Text("last_seen"))), badge(status), inspect("Open issue", func() { c.ShowExceptionIssue(issue) })})
+	}
+	if len(p.Rows) == 0 {
+		p.Empty = "No matching exception issues"
+	}
+	return p
+}
+
+func (c *Root) showExceptionIssue(issue Object) {
+	m := &ModalData{Label: "Exception issue", Title: issue.Text("type"), Loading: true, Parent: c.Modal}
+	c.Modal = m
+	c.request("observability/issue?"+url.Values{"id": {issue.Text("id")}, "appliance": {issue.Text("appliance_id")}}.Encode(), nil, func(v any, err error) {
+		if c.Modal != m {
+			return
+		}
+		m.Loading = false
+		if err != nil {
+			m.Description = err.Error()
+			return
+		}
+		data := object(v)
+		issue := data.Obj("issue")
+		m.ExceptionIssue, m.Status = issue, issue.Text("status")
+		m.Title, m.Description = issue.Text("type"), issue.Text("message")
+		m.Fields = [][2]string{{"Service", issue.Text("service")}, {"Namespace", display(issue, "service_namespace")}, {"Appliance", issue.Text("appliance_id")}, {"Retained occurrences", fmt.Sprint(issue["count"])}, {"First seen", stamp(issue.Text("first_seen"))}, {"Last seen", stamp(issue.Text("last_seen"))}, {"Status", issue.Text("status")}}
+		if issue.Bool("regressed") {
+			m.Fields = append(m.Fields, [2]string{"Regression", "Occurred again after resolution"})
+		}
+		p := c.exceptionPanel(data.List("occurrences"), "")
+		p.Title = "Recent occurrences"
+		m.Panels = []*PanelData{p}
+	})
+}
+
+func (c *Root) SaveExceptionStatus() {
+	m := c.Modal
+	if m == nil || m.ExceptionIssue == nil || m.Busy {
+		return
+	}
+	m.Busy = true
+	c.request("observability/issues/triage", Object{"id": m.ExceptionIssue["id"], "appliance": m.ExceptionIssue["appliance_id"], "status": m.Status}, func(v any, err error) {
+		m.Busy = false
+		if c.Modal != m {
+			return
+		}
+		if err != nil {
+			c.notify(err.Error())
+			return
+		}
+		c.CloseDetail()
+		c.notify("Exception issue status saved")
+		c.Load()
+	})
 }
 
 func (c *Root) tracePanel(traces []Object) *PanelData {
