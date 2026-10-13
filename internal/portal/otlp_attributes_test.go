@@ -27,6 +27,10 @@ func TestOTLPDatabaseQueryDetails(t *testing.T) {
 	span.SetEndTimestamp(pcommon.NewTimestampFromTime(now))
 	attrs := span.Attributes()
 	attrs.PutStr("db.system", "postgresql")
+	attrs.PutStr("tenant.id", "customer-a")
+	attrs.PutStr("tenant.name", "Customer A")
+	attrs.PutStr("kiwidefender.layer", "frontend")
+	attrs.PutStr("code.function.name", "Orders#create")
 	attrs.PutStr("db.statement", "SELECT * FROM products WHERE id = ?")
 	attrs.PutInt("db.response.returned_rows", 1)
 	attrs.PutStr("db.query.parameter.1", "DO-NOT-STORE")
@@ -49,6 +53,12 @@ func TestOTLPDatabaseQueryDetails(t *testing.T) {
 		}
 		if call.OTelAttributes["db.query.text"] != "SELECT * FROM products WHERE id = ?" || call.OTelAttributes["db.response.returned_rows"] != "1" || call.ParentSpanID != span.ParentSpanID().String() || call.DurationNS != 1000000 {
 			t.Fatalf("Lost query details: %+v", call)
+		}
+		if call.OTelAttributes["kiwidefender.layer"] != "frontend" || call.OTelAttributes["code.function.name"] != "Orders#create" {
+			t.Fatal("lost trace layer/function")
+		}
+		if call.OTelAttributes["tenant.id"] != "customer-a" || call.OTelAttributes["tenant.name"] != "Customer A" {
+			t.Fatal("lost tenant identity")
 		}
 		if strings.Contains(string(data), "DO-NOT-STORE") {
 			t.Fatal("unselected secret persisted")

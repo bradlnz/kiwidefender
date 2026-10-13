@@ -236,7 +236,7 @@ func run() error {
 					if time.Now().Before(retry) {
 						continue
 					}
-					if err := delivery.Flush(ctx); err != nil {
+					if err := delivery.FlushBatch(ctx); err != nil {
 						slog.Error("delivery pending", "error", err)
 						retry = time.Now().Add(delay)
 						delay = min(delay*2, time.Minute)
@@ -286,8 +286,9 @@ func scanAll(ctx context.Context, root, goDir, dockerSocket string, emit func(sc
 			failures = append(failures, fmt.Errorf("host inventory: %w", err))
 		} else {
 			hostname, _ := os.Hostname()
+			updates := scanner.HostUpdates(ctx, root, packages)
 			report := scanner.Assess(ctx, client, "host:"+hostname, "linux_host", "", version, packages, warnings)
-			report.Updates = scanner.HostUpdates(ctx, root, packages)
+			report.Updates = updates
 			err = emit(report)
 			if err != nil {
 				failures = append(failures, fmt.Errorf("host %s scan: %w", ecosystem, err))

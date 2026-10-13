@@ -519,8 +519,66 @@ func FuzzNativeReport(f *testing.F) {
 			t.Skip()
 		}
 		scan, err := ParseReport(b, "appliance-test")
-		if err == nil && (scan.ID == "" || len(scan.Findings) > 5000) {
+		if err == nil && (scan.ID == "" || len(scan.Findings) > maxScanFindings) {
 			t.Fatal("invalid successful parse")
 		}
 	})
+}
+
+func TestLargeHostScanFindingLimit(t *testing.T) {
+	var input map[string]any
+	if err := json.Unmarshal(nativeReport("host:large"), &input); err != nil {
+		t.Fatal(err)
+	}
+	input["artifact_type"] = "linux_host"
+	for _, count := range []int{6120, maxScanFindings, maxScanFindings + 1} {
+		findings := make([]map[string]any, count)
+		for i := range findings {
+			findings[i] = map[string]any{"advisory": fmt.Sprintf("CVE-TEST-%d", i), "package": "pkg", "installed": "1", "severity": "HIGH", "title": "test advisory"}
+		}
+		input["findings"] = findings
+		body, err := json.Marshal(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		scan, err := ParseReport(body, "host")
+		if count <= maxScanFindings && (err != nil || len(scan.Findings) != count) {
+			t.Fatalf("count=%d err=%v", count, err)
+		}
+		if count > maxScanFindings && err == nil {
+			t.Fatal("oversized finding set accepted")
+		}
+	}
+}
+
+func TestHTTPSDefaultPortOrigin(t *testing.T) {
+	store := testStore(t)
+	for _, origin := range []string{"https://portal.example", "https://portal.example:443"} {
+		s, err := NewServerWithAuth(store, NewEvents(t.TempDir()), "", origin, "users")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		if s.origin != "https://portal.example" {
+			t.Fatal(s.origin)
+		}
+		for _, host := range []string{"portal.example", "portal.example:443", "portal.example:444", "attacker.example"} {
+			r := httptest.NewRequest("GET", "https://portal.example/", nil)
+			r.Host = host
+			r.Header.Set("Origin", "https://portal.example")
+			w := httptest.NewRecorder()
+			s.Handler().ServeHTTP(w, r)
+			allowed := host == "portal.example" || host == "portal.example:443"
+			if (w.Code == 200) != allowed {
+				t.Fatal(host, w.Code, w.Body.String())
+			}
+		}
+		r := httptest.NewRequest("GET", "https://portal.example/", nil)
+		r.Header.Set("Origin", "https://attacker.example")
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		if w.Code != 403 {
+			t.Fatal("cross-origin request accepted")
+		}
+	}
 }

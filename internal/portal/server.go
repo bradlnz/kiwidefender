@@ -81,8 +81,8 @@ func NewServerWithAuth(store *Store, events *Events, token, origin, mode string)
 	}
 	ip := net.ParseIP(u.Hostname())
 	dns, _ := regexp.MatchString(`(?i)^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$`, u.Hostname())
-	if u.Port() == "" || (ip == nil && (!dns || len(u.Hostname()) > 253)) || (ip != nil && (ip.IsUnspecified() || ip.IsMulticast())) {
-		return nil, errors.New("portal origin must be a concrete IP or DNS hostname and port")
+	if (ip == nil && (!dns || len(u.Hostname()) > 253)) || (ip != nil && (ip.IsUnspecified() || ip.IsMulticast())) {
+		return nil, errors.New("portal origin must be a concrete IP or DNS hostname")
 	}
 	if (ip == nil || !ip.IsLoopback()) && (u.Scheme != "https" || mode != "users") {
 		return nil, errors.New("LAN origins require HTTPS and users authentication")
@@ -93,7 +93,16 @@ func NewServerWithAuth(store *Store, events *Events, token, origin, mode string)
 	if mode == "token" && !localio.ValidToken(token) {
 		return nil, errors.New("invalid portal administrator token")
 	}
+	u.Host = canonicalPortalHost(u.Host, u.Scheme == "https")
+	origin = u.String()
 	return &Server{store: store, events: events, ai: NewAI(), origin: origin, host: u.Host, secure: u.Scheme == "https", authMode: mode, token: sha256.Sum256([]byte(token)), sessions: map[[32]byte]session{}, aiSlots: make(chan struct{}, 2), requestSlots: make(chan struct{}, 16)}, nil
+}
+
+func canonicalPortalHost(host string, secure bool) string {
+	if secure {
+		return strings.TrimSuffix(host, ":443")
+	}
+	return strings.TrimSuffix(host, ":80")
 }
 func (s *Server) setupRequired() bool {
 	return s.authMode != "token" && len(s.store.Users()) == 0
@@ -154,7 +163,7 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-		if r.Host != s.host {
+		if canonicalPortalHost(r.Host, s.secure) != s.host {
 			problem(w, 403, "unexpected Host header")
 			return
 		}

@@ -16,7 +16,7 @@ func metric(o Object, key, unit string) string {
 
 func (c *Root) observability() {
 	c.Title = "Observability"
-	c.Description = "Follow instrumented calls and infrastructure measurements over time."
+	c.Description = "Follow frontend requests through backend functions and database queries, with correlated exceptions."
 	o := c.Data.Obj("observability")
 	c.Stats = [][3]string{{"Incoming calls", fmt.Sprint(int(o.Number("incoming_calls"))), "Received OpenTelemetry server spans"}, {"P95 latency", metric(o, "p95_ms", " ms"), "95% of received spans at or below"}, {"Error rate", metric(o, "error_rate", "%"), fmt.Sprintf("%d errors · %d cancelled", int(o.Number("errors")), int(o.Number("cancelled")))}, {"Exceptions", fmt.Sprint(int(o.Number("exceptions"))), "Exception events and error logs"}, {"Received spans", fmt.Sprint(int(o.Number("calls"))), "All instrumented operations"}, {"Traces", fmt.Sprint(int(o.Number("trace_count"))), "Correlated by appliance and trace ID"}}
 	c.Notices = append(c.Notices, "Received telemetry · "+stamp(o.Text("from"))+" to "+stamp(o.Text("to"))+". Missing measurements are gaps, not zero utilization.")
@@ -156,7 +156,7 @@ func (c *Root) showService(service Object) {
 }
 
 func (c *Root) showTrace(trace Object) {
-	m := &ModalData{Label: "Trace details", Title: trace.Text("trace_id"), Loading: true}
+	m := &ModalData{Label: "Trace details", Title: trace.Text("trace_id"), Loading: true, Parent: c.Modal}
 	c.Modal = m
 	c.request("observability/trace?"+url.Values{"id": {trace.Text("trace_id")}, "appliance": {trace.Text("appliance_id")}}.Encode(), nil, func(v any, err error) {
 		if c.Modal != m {
@@ -171,10 +171,33 @@ func (c *Root) showTrace(trace Object) {
 		spans := data.List("spans")
 		m.Description = "Retained spans grouped by parent, with siblings ordered by start time. Missing parents indicate incomplete capture or retention."
 		m.Fields = [][2]string{{"Appliance", trace.Text("appliance_id")}, {"Retained spans", fmt.Sprint(data["total"])}}
-		p := panel("Trace tree", "Expand a request to follow its child calls. Select a span to inspect its query and metadata.")
-		p.TraceRoots = traceTree(spans, func(span Object) { c.ShowRuntime("calls", span) })
+		exceptions := data.List("exceptions")
+		for _, span := range spans {
+			count := 0
+			for _, ex := range exceptions {
+				if ex.Text("span_id") == span.Text("span_id") {
+					count++
+				}
+			}
+			span["exception_count"] = float64(count)
+		}
+		p := panel("Trace waterfall", "Frontend → backend → functions → database. Bars share the same time scale; expand calls and select a span for its query, metadata and exceptions.")
+		p.TraceRoots = traceTree(spans, func(span Object) {
+			c.prepareDetail("OpenTelemetry span", func() {
+				c.showRuntime("calls", span)
+				linked := []Object{}
+				for _, ex := range exceptions {
+					if ex.Text("span_id") == span.Text("span_id") {
+						linked = append(linked, ex)
+					}
+				}
+				if len(linked) > 0 {
+					c.Modal.Panels = append(c.Modal.Panels, c.exceptionPanel(linked, ""))
+				}
+			})
+		})
 		if data.Number("total") > float64(len(spans)) {
-			p.Lines = []string{"Showing the first 200 spans of this trace."}
+			p.Lines = []string{"Showing the first 2,000 spans of this trace; later spans are not displayed."}
 		}
 		if len(spans) == 0 {
 			p.Empty = "No spans retained for this trace"

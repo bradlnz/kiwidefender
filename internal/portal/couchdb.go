@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -384,6 +385,7 @@ func (s *Store) saveState(next state) error {
 		s.mu.Lock()
 		if err != nil {
 			s.failed = true
+			slog.Error("portal database write failed; further writes disabled", "error", err)
 		}
 		return err
 	}

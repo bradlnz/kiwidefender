@@ -12,6 +12,23 @@ import (
 	"time"
 )
 
+func TestTelemetryRetentionBoundsBytesAndPreservesExceptions(t *testing.T) {
+	now := time.Now().UTC()
+	payload, _ := json.Marshal(map[string]string{"message": strings.Repeat("x", 30000)})
+	records := []Document{{ID: "exception", Kind: "exception", ObservedAt: now.Add(-time.Hour), Data: json.RawMessage(`{"message":"keep me"}`)}}
+	for i := 0; i < 1500; i++ {
+		records = append(records, Document{ID: strconv.Itoa(i), Kind: "agent.call", ObservedAt: now.Add(time.Duration(i-1500) * time.Millisecond), Data: payload})
+	}
+	got := retained(records, now)
+	encoded, err := json.Marshal(got)
+	if err != nil || len(encoded) > maxTelemetryBytes+2 || len(got) >= len(records) {
+		t.Fatalf("retention did not bound bytes: count=%d bytes=%d error=%v", len(got), len(encoded), err)
+	}
+	if got[0].ID != "exception" || got[len(got)-1].ID != "1499" {
+		t.Fatal("lost sparse exception or newest telemetry")
+	}
+}
+
 func TestFleetIndexIsolationPersistenceAndRemoval(t *testing.T) {
 	s := testStore(t)
 	for _, id := range []string{"edge-a", "edge-b"} {

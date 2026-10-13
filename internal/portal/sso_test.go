@@ -120,9 +120,11 @@ func TestSSOFlowAndDNSOrigin(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		status int
-	}{{"valid", 303}, {"nonce", 401}, {"subject", 403}, {"audience", 401}, {"expired", 401}, {"state", 400}} {
+	}{{"valid", 303}, {"nonce", 401}, {"subject", 403}, {"audience", 401}, {"expired", 401}, {"state", 400}, {"storage", 503}, {"valid", 303}} {
 		t.Run(tc.name, func(t *testing.T) {
 			scenario = tc.name
+			store.failed = scenario == "storage"
+			defer func() { store.failed = false }()
 			start := httptest.NewRecorder()
 			s.Handler().ServeHTTP(start, httptest.NewRequest("GET", s.origin+"/auth/login", nil))
 			if start.Code != 302 {
@@ -191,7 +193,7 @@ func TestSSOFlowAndDNSOrigin(t *testing.T) {
 			}
 		})
 	}
-	if tokenCalls != 5 {
+	if tokenCalls != 7 {
 		t.Fatal("state validation must precede token exchange", tokenCalls)
 	}
 }

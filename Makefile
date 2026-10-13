@@ -78,6 +78,7 @@ portal-browser: portal
 	python3 scripts/portal_browser.py bin/kiwidefender-portal
 	python3 scripts/auth_browser.py bin/kiwidefender-portal
 	python3 scripts/runtime_browser.py bin/kiwidefender-portal
+	python3 scripts/observability_browser.py bin/kiwidefender-portal
 
 node-test:
 	node --test sdks/node/test.mjs sdks/node/*.test.mjs
@@ -98,9 +99,13 @@ rust-package:
 .PHONY: ruby-test rails-test
 ruby-test:
 	ruby -I sdks/ruby/lib -I sdks/ruby/test -e 'Dir["sdks/ruby/test/*_test.rb"].sort.each { |f| require_relative f }'
+	node sdks/ruby/test/browser_telemetry_test.cjs
 
 rails-test:
 	ruby -I sdks/ruby/lib -I sdks/ruby/test sdks/ruby/integration/rails_test.rb
+	ruby -I sdks/ruby/lib sdks/ruby/integration/telemetry_test.rb
+	ruby -I sdks/ruby/lib sdks/ruby/integration/job_telemetry_test.rb
+	ruby -I sdks/ruby/lib sdks/ruby/integration/log_telemetry_test.rb
 
 .PHONY: node-package
 node-package:

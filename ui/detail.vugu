@@ -45,7 +45,7 @@ func(c *Detail) Content() *ModalData {
   return c.Closing
 }
 // Preserve the browser-owned open attribute until close() clears modal inertness.
-func(c *Detail) DialogClass() string { if c.Content() != nil && (c.Content().Analysis || c.Content().Label == "Code analysis" || c.Content().BackAnalysis != "" || (c.Content().Loading && c.Content().Parent != nil && (c.Content().Parent.Analysis || c.Content().Parent.BackAnalysis != ""))) { return "analysis-dialog" }; return "" }
+func(c *Detail) DialogClass() string { if c.Content() != nil && (c.Content().Analysis || c.Content().Label == "Trace details" || c.Content().Label == "Code analysis" || c.Content().BackAnalysis != "" || (c.Content().Loading && c.Content().Parent != nil && (c.Content().Parent.Analysis || c.Content().Parent.BackAnalysis != ""))) { return "analysis-dialog" }; return "" }
 func(c *Detail) Open() bool { dialog := js.Global().Get("document").Call("getElementById", "detail"); return !dialog.IsNull() && dialog.Get("open").Bool() }
 func(c *Detail) Label() string { if c.Content() == nil { return "Details" }; return c.Content().Label }
 func(c *Detail) CloseLabel() string { if c.Content() != nil && (c.Content().Label == "Finding details" || c.Content().Label == "Fleet record details") { return "Close finding detail" }; return "Close details" }

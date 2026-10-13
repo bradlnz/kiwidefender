@@ -11,7 +11,114 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestSlowDeliveryDoesNotBlockEnqueue(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-release
+		w.Write([]byte(`{"accepted":true}`))
+	}))
+	defer server.Close()
+	root := t.TempDir()
+	os.Chmod(root, 0700)
+	token := filepath.Join(root, "token")
+	os.WriteFile(token, []byte(strings.Repeat("a", 64)), 0600)
+	d, err := Open(filepath.Join(root, "spool"), server.URL, token, server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if err := d.Enqueue("/v1/events", "old"); err != nil {
+		t.Fatal(err)
+	}
+	flushed := make(chan error, 1)
+	go func() { flushed <- d.Flush(context.Background()) }()
+	defer func() {
+		close(release)
+		if err := <-flushed; err != nil {
+			t.Error(err)
+		}
+	}()
+	<-started
+	queued := make(chan error, 1)
+	go func() { queued <- d.Enqueue("/v1/scans", "new") }()
+	select {
+	case err := <-queued:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("upload blocked new scan")
+	}
+}
+
+func TestDeliveryBatchPrioritizesScanAndRetainsBacklog(t *testing.T) {
+	var routes []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		routes = append(routes, r.URL.Path)
+		w.Write([]byte(`{"accepted":true}`))
+	}))
+	defer server.Close()
+	root := t.TempDir()
+	os.Chmod(root, 0700)
+	token := filepath.Join(root, "token")
+	os.WriteFile(token, []byte(strings.Repeat("a", 64)), 0600)
+	d, err := Open(filepath.Join(root, "spool"), server.URL, token, server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	for i := 0; i < 12; i++ {
+		if err := d.Enqueue("/v1/events", i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := d.Enqueue("/v1/scans", "fresh"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.FlushBatch(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(routes) != 10 || routes[0] != "/v1/scans" {
+		t.Fatal(routes)
+	}
+	if err := d.Flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(routes) != 13 {
+		t.Fatal("lost backlog", routes)
+	}
+}
+
+func TestTelemetryCapacityReservesSpaceForSecurityScans(t *testing.T) {
+	root := t.TempDir()
+	os.Chmod(root, 0700)
+	d, err := Open(filepath.Join(root, "spool"), "http://127.0.0.1", "unused", http.DefaultClient)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	f, err := os.Create(filepath.Join(d.Dir, "old.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(240 << 20); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if err := d.Enqueue("/v1/events", "another event"); err == nil {
+		t.Fatal("telemetry consumed reserved capacity")
+	}
+	if err := d.Enqueue("/v1/scans", "fresh scan"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Enqueue("/v1/heartbeat", "fresh heartbeat"); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestDurableRetryTokenRotationAndCursor(t *testing.T) {
 	root := t.TempDir()

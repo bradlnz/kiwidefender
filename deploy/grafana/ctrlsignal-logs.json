@@ -1,0 +1,163 @@
+{
+  "uid": "ctrlsignal-logs",
+  "title": "CtrlSignal application logs",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "refresh": "30s",
+  "tags": [
+    "ctrlsignal",
+    "kiwidefender",
+    "tracing"
+  ],
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "links": [
+    {
+      "title": "Request metrics",
+      "type": "link",
+      "url": "/d/ctrlsignal-production",
+      "keepTime": true,
+      "includeVars": true
+    },
+    {
+      "title": "Traces and exceptions",
+      "type": "link",
+      "url": "/d/ctrlsignal-traces",
+      "keepTime": true,
+      "includeVars": true
+    },
+    {
+      "title": "Ruby jobs",
+      "type": "link",
+      "url": "/d/ctrlsignal-jobs",
+      "keepTime": true,
+      "includeVars": true
+    },
+    {
+      "title": "Logs",
+      "type": "link",
+      "url": "/d/ctrlsignal-logs",
+      "keepTime": true,
+      "includeVars": true
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "title": "Log volume",
+      "type": "timeseries",
+      "datasource": {
+        "type": "loki",
+        "uid": "ctrlsignal-loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "ctrlsignal-loki"
+          },
+          "expr": "sum by (service_name) (count_over_time({service_name=~\"ctrlsignal.*\"} | tenant_id=~\"${tenant:raw}\"[1m]))",
+          "queryType": "range",
+          "maxLines": 1000
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending"
+      }
+    },
+    {
+      "id": 2,
+      "title": "Errors and exceptions",
+      "type": "logs",
+      "datasource": {
+        "type": "loki",
+        "uid": "ctrlsignal-loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 10,
+        "w": 24,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "ctrlsignal-loki"
+          },
+          "expr": "{service_name=~\"ctrlsignal.*\"} | tenant_id=~\"${tenant:raw}\" | severity_text=~\"ERROR|FATAL\"",
+          "queryType": "range",
+          "maxLines": 1000
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending"
+      }
+    },
+    {
+      "id": 3,
+      "title": "Application and Ruby job logs",
+      "type": "logs",
+      "datasource": {
+        "type": "loki",
+        "uid": "ctrlsignal-loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 20,
+        "w": 24,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "ctrlsignal-loki"
+          },
+          "expr": "{service_name=~\"ctrlsignal.*\"} | tenant_id=~\"${tenant:raw}\"",
+          "queryType": "range",
+          "maxLines": 1000
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending"
+      }
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "tenant",
+        "label": "Tenant ID (.* = all)",
+        "type": "textbox",
+        "query": ".*",
+        "current": {
+          "text": ".*",
+          "value": ".*"
+        },
+        "hide": 0
+      }
+    ]
+  }
+}

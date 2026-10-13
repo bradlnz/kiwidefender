@@ -50,6 +50,19 @@ calls). Sampling and retention affect received volume; these are not estimated
 unsampled request totals. Latency and error-rate charts describe all received
 spans. Trace IDs, parent relationships and start/end times support drill-down.
 
+Open a trace to see its expandable waterfall, with a shared time axis for browser
+requests, backend requests, instrumented functions and database queries. Rows show
+service, duration, query text and exception counts. Inspect a span to open its
+linked exceptions and stack traces. Up to 2,000 retained spans are shown; a notice
+identifies larger traces. Missing parents and invalid parent cycles are labelled.
+
+The reusable [Ruby SDK](../sdks/ruby/README.md#request-traces-functions-queries-and-exceptions) supplies Rails/PG
+instrumentation, explicit function wrappers and a same-origin browser asset with
+a CSRF-protected Rails receiver. Keep exporter credentials on the server. Each
+browser fetch/XHR starts a trace and propagates its parent to Rails; instrument
+application service methods to expose the function layer between Rails and SQL.
+Browser failures and server exceptions are exported as exception events.
+
 Exception events use `exception.type`, `exception.message` and
 `exception.stacktrace`. OTLP error/fatal logs also use a string log body as the
 message when `exception.message` is absent. An exception event does not itself

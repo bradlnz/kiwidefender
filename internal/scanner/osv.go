@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -136,8 +137,9 @@ func ScanPackages(ctx context.Context, client *http.Client, endpoint, artifact, 
 		return report, nil
 	}
 	type query struct {
-		Version string `json:"version"`
-		Package struct {
+		Version   string `json:"version"`
+		PageToken string `json:"page_token,omitempty"`
+		Package   struct {
 			Name      string `json:"name"`
 			Ecosystem string `json:"ecosystem"`
 		} `json:"package"`
@@ -164,48 +166,105 @@ func ScanPackages(ctx context.Context, client *http.Client, endpoint, artifact, 
 			payload.Queries[i].Package.Name = pkg.Name
 			payload.Queries[i].Package.Ecosystem = pkg.Ecosystem
 		}
-		var batch struct {
-			Results []struct {
-				Vulns []struct {
-					ID string `json:"id"`
-				} `json:"vulns"`
-				Next string `json:"next_page_token"`
-			} `json:"results"`
+		seenTokens := make([]map[string]bool, len(chunk))
+		seenAdvisories := make([]map[string]bool, len(chunk))
+		indices := make([]int, len(chunk))
+		for i := range chunk {
+			indices[i] = i
+			seenTokens[i] = map[string]bool{}
+			seenAdvisories[i] = map[string]bool{}
 		}
-		if err := request(ctx, client, http.MethodPost, endpoint+"/v1/querybatch", payload, &batch); err != nil {
-			return Report{}, err
-		}
-		if len(batch.Results) != len(chunk) {
-			return Report{}, errors.New("OSV returned an incomplete package result set")
-		}
-		for i, result := range batch.Results {
-			if result.Next != "" {
-				return Report{}, errors.New("OSV paginated a package result; refusing incomplete scan")
+		for page := 0; len(payload.Queries) > 0; page++ {
+			if page >= 100 {
+				return Report{}, errors.New("OSV pagination exceeded 100 pages; refusing incomplete scan")
 			}
-			for _, advisory := range result.Vulns {
-				if advisory.ID == "" || len(advisory.ID) > 128 {
-					return Report{}, errors.New("OSV returned an invalid advisory identifier")
+			var batch struct {
+				Results []struct {
+					Vulns []struct {
+						ID string `json:"id"`
+					} `json:"vulns"`
+					Next string `json:"next_page_token"`
+				} `json:"results"`
+			}
+			if err := request(ctx, client, http.MethodPost, endpoint+"/v1/querybatch", payload, &batch); err != nil {
+				return Report{}, err
+			}
+			if len(batch.Results) != len(payload.Queries) {
+				return Report{}, errors.New("OSV returned an incomplete package result set")
+			}
+			nextQueries := []query{}
+			nextIndices := []int{}
+			for i, result := range batch.Results {
+				index := indices[i]
+				for _, advisory := range result.Vulns {
+					if advisory.ID == "" || len(advisory.ID) > 128 {
+						return Report{}, errors.New("OSV returned an invalid advisory identifier")
+					}
+					if !seenAdvisories[index][advisory.ID] {
+						occurrences = append(occurrences, occurrence{advisory.ID, chunk[index]})
+						seenAdvisories[index][advisory.ID] = true
+					}
 				}
-				occurrences = append(occurrences, occurrence{advisory.ID, chunk[i]})
+				if result.Next != "" {
+					if len(result.Next) > 4096 || seenTokens[index][result.Next] {
+						return Report{}, errors.New("OSV returned invalid or repeated pagination token")
+					}
+					seenTokens[index][result.Next] = true
+					q := payload.Queries[i]
+					q.PageToken = result.Next
+					nextQueries = append(nextQueries, q)
+					nextIndices = append(nextIndices, index)
+				}
 			}
+			payload.Queries, indices = nextQueries, nextIndices
 		}
 	}
-	details := map[string]vulnerability{}
+	ids := []string{}
+	seen := map[string]bool{}
 	for _, occurrence := range occurrences {
-		if _, ok := details[occurrence.id]; ok {
-			continue
+		if !seen[occurrence.id] {
+			ids = append(ids, occurrence.id)
+			seen[occurrence.id] = true
 		}
-		var item vulnerability
-		if err := request(ctx, client, http.MethodGet, endpoint+"/v1/vulns/"+url.PathEscape(occurrence.id), nil, &item); err != nil {
-			return Report{}, err
-		}
-		if item.ID != occurrence.id {
-			return Report{}, errors.New("OSV advisory response identity mismatch")
-		}
-		details[item.ID] = item
+	}
+	// Large host inventories need bounded parallel lookups to finish a scan cycle.
+	lookupCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	details := make([]vulnerability, len(ids))
+	var wg sync.WaitGroup
+	var errorMu sync.Mutex
+	var lookupErr error
+	for worker := 0; worker < min(8, len(ids)); worker++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := worker; i < len(ids); i += 8 {
+				err := request(lookupCtx, client, http.MethodGet, endpoint+"/v1/vulns/"+url.PathEscape(ids[i]), nil, &details[i])
+				if err == nil && details[i].ID != ids[i] {
+					err = errors.New("OSV advisory response identity mismatch")
+				}
+				if err != nil {
+					errorMu.Lock()
+					if lookupErr == nil {
+						lookupErr = err
+					}
+					errorMu.Unlock()
+					cancel()
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if lookupErr != nil {
+		return Report{}, lookupErr
+	}
+	byID := make(map[string]vulnerability, len(details))
+	for _, item := range details {
+		byID[item.ID] = item
 	}
 	for _, occurrence := range occurrences {
-		item := details[occurrence.id]
+		item := byID[occurrence.id]
 		rating, source := item.severity(occurrence.pkg)
 		report.Findings = append(report.Findings, Finding{Advisory: item.ID, Severity: rating, SeveritySource: source, Package: occurrence.pkg.Name, Installed: occurrence.pkg.Version, Fixed: item.fixed(occurrence.pkg), Title: item.Summary, URL: "https://osv.dev/vulnerability/" + url.PathEscape(item.ID), Target: occurrence.pkg.Target})
 	}

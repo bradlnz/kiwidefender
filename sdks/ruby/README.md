@@ -245,3 +245,101 @@ Remaining Issue #6 work includes Ruby body/binary inspection, .NET SDKs, Node bo
 inspection, signed/distributed policies, mature CRS rules, durable quarantine,
 portal decision views and independent OS/Kubernetes enforcement. This preview
 must not close that roadmap or be advertised as complete OWASP protection.
+
+## Request traces, functions, queries and exceptions
+
+`sdks/ruby` is the source of the shared gem; applications must not maintain a
+second source copy in `vendor/kiwidefender`. For a self-contained private build,
+run `gem build kiwidefender.gemspec` here, copy the resulting gem into the app's
+`vendor/cache/`, and pin `gem 'kiwidefender', '0.1.0.pre.4'`. Include that cached
+gem in Docker's build context before `bundle install`. Nothing is published.
+
+Telemetry is optional. Install the OpenTelemetry SDK, OTLP exporter, and Rails,
+PG, Net::HTTP and Redis instrumentation gems in the application. Load the asset
+engine before Rails initialization, including during asset precompilation. In the
+Gemfile use `require: ['kiwidefender', 'kiwidefender/telemetry_rails']` on the gem
+entry. Only configure exporters at runtime, in an initializer:
+
+```ruby
+require 'kiwidefender/telemetry_rails'
+if ENV['OTEL_EXPORTER_OTLP_ENDPOINT'].present? && !ENV['SECRET_KEY_BASE_DUMMY']
+  KiwiDefender::Telemetry.configure(service_name: 'orders')
+  Rails.application.config.to_prepare do
+    KiwiDefender::Telemetry.instrument(OrderService, :create, :charge)
+  end
+end
+```
+
+The existing OTLP endpoint and headers configure both Rails and browser export.
+Keep collector authentication on the server. Route browser reports through Rails:
+
+```ruby
+post 'telemetry/browser_spans', to: 'kiwi_defender/browser_telemetry#create'
+```
+
+Include `csrf_meta_tags` and, when telemetry is enabled,
+`javascript_include_tag 'kiwidefender/telemetry', defer: true` in your layouts.
+Rate-limit POSTs to this route with your existing Rack::Attack rules (for example,
+30 batches per IP per minute). The receiver requires CSRF, JSON, at most 64 KiB
+and 20 reports, and validates identities and timestamps. It accepts only selected
+fields and sets the browser service name on the server. Browser reports are
+untrusted diagnostics, never proof of user identity or authorization.
+
+Same-origin fetch and XMLHttpRequest calls get a fresh W3C trace context; Rails,
+controller actions, selected service methods and PG queries inherit it. Existing
+trace headers and cross-origin requests are left alone. Function instrumentation
+preserves positional/keyword arguments, blocks, return values and visibility.
+Use `KiwiDefender::Telemetry.trace('Order#calculate') { ... }` for individual
+blocks, or `record_exception(error)` for exceptions your application rescues.
+Uncaught exceptions in traced blocks are recorded and re-raised. No method
+arguments or return values are exported. PG query literals are obfuscated;
+Redis command text is omitted.
+
+Configure telemetry in both web and worker processes. All ActiveJob classes and
+queues (including Solid Queue, mailers and scheduled jobs) are instrumented.
+Job spans use class names, record queue/job IDs and exceptions, and retain the
+enqueueing trace through serialization, delays and retries. Jobs without a
+request context start their own trace. Retry and discard events retain handled
+exceptions. Arguments are not exported. This does not instrument arbitrary
+Ruby scripts or native queue APIs that bypass ActiveJob.
+
+The browser batches up to 20 reports every five seconds, flushes on page hide,
+and limits capture to 100 spans per minute per page. Export is best effort with
+a one-second collector timeout; reports may be lost when offline or overloaded.
+Fetch timing ends when response headers arrive. Full document navigation,
+WebSockets, arbitrary methods and JS source-map resolution are not instrumented.
+Unhandled browser errors/rejections are captured; an optional `traceparent` meta
+tag associates them with the server-rendered page. Error messages/stacks receive
+bounded, best-effort redaction; configure application-specific scrubbing for
+additional sensitive formats. Browser and server clocks should be synchronized.
+
+Validate telemetry with:
+
+```sh
+ruby -I sdks/ruby/lib sdks/ruby/test/telemetry_test.rb
+ruby -I sdks/ruby/lib sdks/ruby/integration/telemetry_test.rb
+ruby -I sdks/ruby/lib sdks/ruby/integration/job_telemetry_test.rb
+node sdks/ruby/test/browser_telemetry_test.cjs
+```
+
+
+For trace-correlated application logs, add `opentelemetry-logs-sdk` 0.8.0 and
+`opentelemetry-exporter-otlp-logs` 0.6.0 alongside Semantic Logger 4.17.0, then
+call `KiwiDefender::Telemetry.configure(service_name: 'your-app', logs: true)`.
+Logs use the existing OTLP endpoint and a bounded background batch processor.
+The SDK captures trace context before asynchronous logging, severity, logger
+name and exception diagnostics. It omits structured payloads and ActiveJob
+argument dumps and applies best-effort message redaction. Keep the configured
+Semantic Logger in worker launchers. Plain stdout and unrelated system logs
+are not captured by this application integration.
+
+### Tenant context
+
+Wrap server-resolved account work with
+`KiwiDefender::Telemetry.with_tenant(id: account.tenant_id, name: account.subdomain) { ... }`.
+The SDK adds `tenant.id` and `tenant.name` to child spans, browser reports exported
+inside the block, and logs. Context is restored even when work raises. Do not use
+client-supplied baggage or browser payload fields as the tenant identity. Jobs
+must resolve their stored account identity before entering the block. Global work
+uses `platform`; a parent span visiting several accounts is marked `multiple`.
+These attributes support operational filters; they are not an authorization boundary.

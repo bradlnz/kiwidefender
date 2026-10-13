@@ -1,0 +1,95 @@
+{
+  "uid": "ctrlsignal-trace",
+  "title": "CtrlSignal full trace",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "refresh": "",
+  "tags": [
+    "ctrlsignal",
+    "kiwidefender",
+    "tracing"
+  ],
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "links": [
+    {
+      "title": "Request metrics",
+      "type": "link",
+      "url": "/d/ctrlsignal-production",
+      "keepTime": true
+    },
+    {
+      "title": "Traces and exceptions",
+      "type": "link",
+      "url": "/d/ctrlsignal-traces",
+      "keepTime": true
+    },
+    {
+      "title": "Ruby jobs",
+      "type": "link",
+      "url": "/d/ctrlsignal-jobs",
+      "keepTime": true
+    },
+    {
+      "title": "Logs",
+      "type": "link",
+      "url": "/d/ctrlsignal-logs",
+      "keepTime": true
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "title": "Frontend \u2192 backend \u2192 Ruby jobs \u2192 database",
+      "type": "traces",
+      "datasource": {
+        "type": "tempo",
+        "uid": "ctrlsignal-tempo"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 24
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "tempo",
+            "uid": "ctrlsignal-tempo"
+          },
+          "queryType": "traceId",
+          "query": "$trace_id",
+          "filters": []
+        }
+      ],
+      "options": {
+        "spanBar": {
+          "type": "Duration"
+        },
+        "nodeGraph": {
+          "enabled": true
+        }
+      }
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "trace_id",
+        "label": "Trace ID",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        },
+        "hide": 0
+      }
+    ]
+  }
+}

@@ -51,6 +51,34 @@ socket. Inspect the journal, proc read-error counters, sample freshness and call
 correlation. A daemon that is running is not necessarily ready. Credential reload
 is supported through `systemctl reload kiwidefender` after atomic token replacement.
 
+## Host security and patch reporting
+
+Use `scripts/install_appliance.sh` with a provisioned appliance token, ingestion
+URL, CA, environment and region to install the collector and hourly host scanner.
+Install `deploy/kiwidefender-watch.service` and the `kiwidefender-watch` binary,
+then enable the watcher to collect journal authentication indicators. The service
+uses the unprivileged KiwiDefender account with journal group access.
+
+The scanner reads existing APT metadata; retain the host's scheduled package-list
+refresh (such as `apt-daily` or Proxmox's `pve-daily-update`). It reports available
+updates and vulnerability matches separately and does not install packages or
+reboot. A host with no available updates can still have unresolved advisories.
+
+Check all three services with `systemctl is-active kiwidefender
+kiwidefender-appliance kiwidefender-watch`, then verify a recent scan in Fleet.
+Running services alone do not establish successful delivery. Failed uploads stay
+in `/var/lib/kiwidefender-appliance` and `/var/lib/kiwidefender-watch`; preserve
+these queues when upgrading. Watcher health is in `health.status` in its queue.
+The scanner prioritizes fresh scans and heartbeats over archived process batches,
+and uploads bounded batches so collection continues while a backlog drains.
+Telemetry cannot consume the final 16 MiB or 32 queue entries reserved for scans
+and heartbeats; the overall queue remains bounded at 256 MiB and 4,096 entries.
+
+For a private ingestion endpoint reached through a Tailscale subnet router,
+advertise only its required IP, approve that route in the Tailscale admin console,
+and enable route acceptance on the sending host. Keep HTTPS certificate and CA
+validation enabled. Verify receipt in Fleet after approving the route.
+
 ## Container deployment
 
 The production Dockerfile packages already-built static binaries into `scratch`

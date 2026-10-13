@@ -9,6 +9,23 @@ import (
 	"github.com/bradlnz/kiwidefender/internal/model"
 )
 
+func TestTraceNameUsesEarliestSpanRegardlessOfArrivalOrder(t *testing.T) {
+	now := time.Now().UTC()
+	var records []Document
+	for i, name := range []string{"SQL query", "browser GET"} {
+		start := now.Add(time.Duration(-i-1) * time.Second)
+		body, err := json.Marshal(model.RecordedCall{Call: model.Call{TraceID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", SpanID: []string{"1111111111111111", "2222222222222222"}[i], Name: name, Status: "ok", StartedAt: start, EndedAt: start.Add(time.Millisecond)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		records = append(records, Document{ApplianceID: "app", Kind: "agent.call", ObservedAt: start, Data: body})
+	}
+	result := aggregateObservability(records, now, time.Hour, "")
+	if len(result.Traces) != 1 || result.Traces[0].Name != "browser GET" {
+		t.Fatal(result.Traces)
+	}
+}
+
 func TestObservabilityWindowsIsolationAndTraceDetails(t *testing.T) {
 	now := time.Date(2026, 9, 10, 12, 0, 0, 0, time.UTC)
 	var records []Document

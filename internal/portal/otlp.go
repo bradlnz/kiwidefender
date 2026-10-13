@@ -308,7 +308,7 @@ func decodeExceptionLogs(b []byte, media string, now time.Time) ([]model.Event, 
 // Only bounded diagnostic fields are retained; query parameters and headers are never selected.
 func otelSpanAttributes(attrs pcommon.Map) map[string]string {
 	out := map[string]string{}
-	for _, key := range []string{"security.action", "security.ruleset", "security.matched_rule", "security.payload_inspection", "db.system", "db.system.name", "db.name", "db.namespace", "db.operation", "db.operation.name", "db.sql.table", "db.collection.name", "db.response.returned_rows", "db.response.affected_rows", "server.address", "server.port", "net.peer.name", "net.peer.port", "http.method", "http.request.method", "http.route", "http.status_code", "http.response.status_code"} {
+	for _, key := range []string{"tenant.id", "tenant.name", "kiwidefender.layer", "code.function.name", "code.function", "code.namespace", "security.action", "security.ruleset", "security.matched_rule", "security.payload_inspection", "db.system", "db.system.name", "db.name", "db.namespace", "db.operation", "db.operation.name", "db.sql.table", "db.collection.name", "db.response.returned_rows", "db.response.affected_rows", "server.address", "server.port", "net.peer.name", "net.peer.port", "http.method", "http.request.method", "http.route", "http.status_code", "http.response.status_code"} {
 		if value, ok := attrs.Get(key); ok && (value.Type() == pcommon.ValueTypeStr || value.Type() == pcommon.ValueTypeInt) {
 			out[key] = diagnosticText(value.AsString(), 128)
 		}

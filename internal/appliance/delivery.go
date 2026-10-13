@@ -25,6 +25,7 @@ type Delivery struct {
 	Dir, URL, TokenFile string
 	Client              *http.Client
 	mu                  sync.Mutex
+	flushMu             sync.Mutex
 	lock                *os.File
 }
 type pending struct {
@@ -51,7 +52,7 @@ func Open(dir, url, tokenFile string, client *http.Client) (*Delivery, error) {
 }
 func (d *Delivery) Close() error { return d.lock.Close() }
 func (d *Delivery) Enqueue(route string, body any) error {
-	return d.enqueue(route, body, false)
+	return d.enqueue(route, body, route != "/v1/events")
 }
 func (d *Delivery) enqueue(route string, body any, priority bool) error {
 	d.mu.Lock()
@@ -88,7 +89,12 @@ func (d *Delivery) enqueue(route string, body any, priority bool) error {
 		size += info.Size()
 		count++
 	}
-	if count >= 4096 || size+int64(len(b)) > 256<<20 {
+	maxFiles, maxBytes := 4096, int64(256<<20)
+	if route == "/v1/events" {
+		// Keep room for scans and heartbeats when historical telemetry fills the spool.
+		maxFiles, maxBytes = maxFiles-32, maxBytes-(16<<20)
+	}
+	if count >= maxFiles || size+int64(len(b)) > maxBytes {
 		return errors.New("appliance spool full; retained unacknowledged data, collection paused")
 	}
 	encoded, _ := json.Marshal(pending{route, b})
@@ -99,10 +105,18 @@ func (d *Delivery) enqueue(route string, body any, priority bool) error {
 	return localio.WriteAtomic(filepath.Join(d.Dir, name), encoded)
 }
 func (d *Delivery) Flush(ctx context.Context) error {
-	// ponytail: serialize queue changes during delivery; split locking if network
-	// latency measurably delays local collection for this appliance.
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	return d.flush(ctx, 0)
+}
+
+// FlushBatch lets the daemon collect fresh telemetry between backlog uploads.
+func (d *Delivery) FlushBatch(ctx context.Context) error {
+	return d.flush(ctx, 10)
+}
+
+func (d *Delivery) flush(ctx context.Context, limit int) error {
+	// A slow upload must not prevent new scans from reaching the durable queue.
+	d.flushMu.Lock()
+	defer d.flushMu.Unlock()
 	// Reload on each retry so atomically rotated appliance credentials take effect.
 	token, err := localio.Token(d.TokenFile)
 	if err != nil {
@@ -113,6 +127,7 @@ func (d *Delivery) Flush(ctx context.Context) error {
 		return err
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+	delivered := 0
 	for _, e := range entries {
 		if !strings.HasSuffix(e.Name(), ".json") || e.Name() == "cursor.json" {
 			continue
@@ -147,11 +162,18 @@ func (d *Delivery) Flush(ctx context.Context) error {
 		if readErr != nil || res.StatusCode != 200 || json.Unmarshal(reply, &ack) != nil || !ack.Accepted {
 			return fmt.Errorf("index did not acknowledge queued report: HTTP %d (report retained)", res.StatusCode)
 		}
-		if err = os.Remove(path); err != nil {
+		d.mu.Lock()
+		err = os.Remove(path)
+		d.mu.Unlock()
+		if err != nil {
 			return err
 		}
 		if err = localio.SyncDir(d.Dir); err != nil {
 			return err
+		}
+		delivered++
+		if limit > 0 && delivered >= limit {
+			break
 		}
 	}
 	return nil

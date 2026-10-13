@@ -1,0 +1,39 @@
+apiVersion: 1
+datasources:
+  - name: CtrlSignal Prometheus
+    uid: ctrlsignal-prometheus
+    type: prometheus
+    access: proxy
+    url: http://10.10.0.20:9090
+    editable: false
+  - name: CtrlSignal Tempo
+    uid: ctrlsignal-tempo
+    type: tempo
+    access: proxy
+    url: http://127.0.0.1:3200
+    editable: false
+    jsonData:
+      httpMethod: GET
+      tracesToLogsV2:
+        datasourceUid: ctrlsignal-loki
+        spanStartTimeShift: '-1m'
+        spanEndTimeShift: '1m'
+        filterByTraceID: true
+        filterBySpanID: false
+        tags:
+          - key: service.name
+            value: service_name
+  - name: CtrlSignal Loki
+    uid: ctrlsignal-loki
+    type: loki
+    access: proxy
+    url: http://10.27.0.81:3100
+    editable: false
+    jsonData:
+      derivedFields:
+        - name: TraceID
+          matcherType: label
+          matcherRegex: trace_id
+          datasourceUid: ctrlsignal-tempo
+          url: '$${__value.raw}'
+          urlDisplayLabel: Full trace

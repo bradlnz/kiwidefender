@@ -277,6 +277,10 @@ func aggregateObservability(records []Document, now time.Time, window time.Durat
 				t.Name = call.Operation
 			}
 			if call.StartedAt.Before(t.StartedAt) {
+				t.Name = call.Name
+				if t.Name == "" {
+					t.Name = call.Operation
+				}
 				t.StartedAt = call.StartedAt
 			}
 			if call.EndedAt.After(t.EndedAt) {
@@ -368,7 +372,7 @@ func (s *Server) observabilityTrace(w http.ResponseWriter, r *http.Request) {
 		return spans[i].SpanID < spans[j].SpanID
 	})
 	sort.Slice(exceptions, func(i, j int) bool { return exceptions[i].At.After(exceptions[j].At) })
-	jsonResponse(w, 200, map[string]any{"exceptions": exceptions[:min(len(exceptions), 50)], "spans": spans[:min(len(spans), 200)], "total": len(spans), "appliance_id": appliance})
+	jsonResponse(w, 200, map[string]any{"exceptions": exceptions[:min(len(exceptions), 50)], "spans": spans[:min(len(spans), 2000)], "total": len(spans), "appliance_id": appliance})
 }
 
 func (s *Server) observabilityException(w http.ResponseWriter, r *http.Request) {

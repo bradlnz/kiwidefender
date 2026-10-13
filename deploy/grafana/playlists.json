@@ -1,0 +1,31 @@
+[
+  {
+    "apiVersion": "playlist.grafana.app/v1",
+    "kind": "Playlist",
+    "metadata": {"name": "ctrlsignal-operations"},
+    "spec": {
+      "title": "CtrlSignal operations",
+      "interval": "45s",
+      "items": [
+        {"type": "dashboard_by_uid", "value": "ctrlsignal-production"},
+        {"type": "dashboard_by_uid", "value": "ctrlsignal-traces"},
+        {"type": "dashboard_by_uid", "value": "ctrlsignal-jobs"},
+        {"type": "dashboard_by_uid", "value": "ctrlsignal-logs"}
+      ]
+    }
+  },
+  {
+    "apiVersion": "playlist.grafana.app/v1",
+    "kind": "Playlist",
+    "metadata": {"name": "ctrlsignal-investigation"},
+    "spec": {
+      "title": "CtrlSignal traces, jobs and logs",
+      "interval": "1m",
+      "items": [
+        {"type": "dashboard_by_uid", "value": "ctrlsignal-traces"},
+        {"type": "dashboard_by_uid", "value": "ctrlsignal-jobs"},
+        {"type": "dashboard_by_uid", "value": "ctrlsignal-logs"}
+      ]
+    }
+  }
+]

@@ -105,7 +105,18 @@ Reports replace the previous snapshot for the same authenticated appliance and
 artifact; older reports are acknowledged as superseded and duplicates are idempotent.
 The index uses one crash-safe local snapshot capped at 256 latest appliance/artifact
 scans, 100,000 packages, 25,000 findings, 50,000 runtime/history records and 64 MiB.
+Runtime/history records also have a 32 MiB encoded size limit, leaving room for
+scans and configuration. Retention reserves space for calls, exceptions, package
+changes and security indicators before filling the remaining space with recent records.
+Each report is limited to 10,000 findings and an 8 MiB request body.
 Retention, stale heartbeat and removed-artifact handling are described in the fleet guide.
+
+CouchDB write failures disable further mutations until the portal reloads durable
+state. This also prevents Keycloak sign-in because its audit record must be saved.
+Check the portal's `portal database write failed` log and CouchDB logs before
+restarting; a working Keycloak redirect alone does not verify completed sign-in.
+The in-memory retention limits do not bound CouchDB tombstones or compaction files.
+Monitor database file size, deleted-document count and free disk space separately.
 
 Only selected inventory, vulnerability and runtime fields are retained. Tags and artifact names can still
 contain sensitive metadata. A valid appliance token can submit false scan contents and

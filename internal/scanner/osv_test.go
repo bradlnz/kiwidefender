@@ -3,14 +3,58 @@ package scanner
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
+
+func TestOSVLookupsAreBoundedAndFailClosed(t *testing.T) {
+	for _, broken := range []bool{false, true} {
+		var active, peak atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if r.URL.Path == "/v1/querybatch" {
+				vulns := []map[string]string{}
+				for i := 0; i < 24; i++ {
+					vulns = append(vulns, map[string]string{"id": fmt.Sprint("TEST-", i)})
+				}
+				json.NewEncoder(w).Encode(map[string]any{"results": []any{map[string]any{"vulns": vulns}}})
+				return
+			}
+			n := active.Add(1)
+			defer active.Add(-1)
+			for old := peak.Load(); n > old; old = peak.Load() {
+				if peak.CompareAndSwap(old, n) {
+					break
+				}
+			}
+			time.Sleep(10 * time.Millisecond)
+			id := strings.TrimPrefix(r.URL.Path, "/v1/vulns/")
+			if broken && id == "TEST-0" {
+				id = "WRONG"
+			}
+			json.NewEncoder(w).Encode(map[string]string{"id": id})
+		}))
+		report, err := Scan(context.Background(), server.Client(), server.URL, "app", "test", []Package{{Name: "pkg", Version: "1", Ecosystem: "Go"}}, nil)
+		server.Close()
+		if (err != nil) != broken {
+			t.Fatalf("broken=%v err=%v", broken, err)
+		}
+		if !broken && len(report.Findings) != 24 {
+			t.Fatal(report.Findings)
+		}
+		if peak.Load() < 2 || peak.Load() > 8 {
+			t.Fatal("unbounded or serial lookups", peak.Load())
+		}
+	}
+}
 
 func TestGoModuleOSVScan(t *testing.T) {
 	inventory := []byte(`
@@ -62,6 +106,56 @@ func TestIncompleteOSVScanFails(t *testing.T) {
 	_, err := Scan(context.Background(), server.Client(), server.URL, "example.test/app", "test", []Package{{Name: "example.test/dependency", Version: "v1.0.0", Ecosystem: "Go", Target: "go.mod"}}, nil)
 	if err == nil {
 		t.Fatal("paginated advisory response accepted as complete")
+	}
+}
+
+func TestOSVPaginationPreservesPackages(t *testing.T) {
+	pages := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path != "/v1/querybatch" {
+			json.NewEncoder(w).Encode(map[string]string{"id": strings.TrimPrefix(r.URL.Path, "/v1/vulns/")})
+			return
+		}
+		var input struct {
+			Queries []struct {
+				PageToken string `json:"page_token"`
+				Package   struct {
+					Name string `json:"name"`
+				} `json:"package"`
+			} `json:"queries"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+			t.Error(err)
+		}
+		pages++
+		switch pages {
+		case 1:
+			if len(input.Queries) != 2 {
+				t.Error("missing initial queries")
+			}
+			w.Write([]byte(`{"results":[{"vulns":[{"id":"A"}]},{"next_page_token":"second"}]}`))
+		case 2:
+			if len(input.Queries) != 1 || input.Queries[0].Package.Name != "two" || input.Queries[0].PageToken != "second" {
+				t.Error("wrong continuation", input)
+			}
+			w.Write([]byte(`{"results":[{"vulns":[{"id":"B"}],"next_page_token":"third"}]}`))
+		case 3:
+			if len(input.Queries) != 1 || input.Queries[0].PageToken != "third" {
+				t.Error("wrong final page", input)
+			}
+			w.Write([]byte(`{"results":[{"vulns":[{"id":"B"},{"id":"C"}]}]}`))
+		default:
+			t.Error("unexpected query")
+		}
+	}))
+	defer server.Close()
+	report, err := Scan(context.Background(), server.Client(), server.URL, "app", "test", []Package{{Name: "one", Version: "1", Ecosystem: "Go"}, {Name: "two", Version: "1", Ecosystem: "Go"}}, nil)
+	if err != nil || pages != 3 || len(report.Findings) != 3 {
+		t.Fatalf("pages=%d report=%+v err=%v", pages, report, err)
+	}
+	if report.Findings[0].Package != "one" || report.Findings[1].Package != "two" || report.Findings[2].Package != "two" {
+		t.Fatal(report.Findings)
 	}
 }
 

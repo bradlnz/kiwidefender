@@ -15,6 +15,9 @@ var ErrOlderScan = errors.New("report is older than the stored scan for this art
 
 const retention = 7 * 24 * time.Hour
 
+// Leave room for scans and configuration in the bounded 64 MiB workspace.
+const maxTelemetryBytes = 32 << 20
+
 type Document struct {
 	ID          string            `json:"id"`
 	Kind        string            `json:"kind"`
@@ -272,20 +275,34 @@ func retained(records []Document, now time.Time) []Document {
 		seen[d.ID] = true
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ObservedAt.Before(out[j].ObservedAt) })
-	if len(out) > 50000 {
+	sizes := make([]int, len(out))
+	totalBytes := 0
+	for i, d := range out {
+		encoded, _ := json.Marshal(d)
+		sizes[i] = len(encoded) + 1
+		totalBytes += sizes[i]
+	}
+	if len(out) > 50000 || totalBytes > maxTelemetryBytes {
 		// Reserve space for sparse calls and patch history so frequent process
 		// samples cannot evict them within minutes. Total storage stays bounded.
 		keep := map[string]bool{}
 		counts := map[string]int{}
+		reserved := map[string]int{}
+		keptBytes := 0
 		for i := len(out) - 1; i >= 0; i-- {
 			d := out[i]
-			if (d.Kind == "agent.call" || d.Kind == "exception" || d.Kind == "os.package.changed" || d.Kind == "security.indicator") && counts[d.Kind] < 1000 {
+			if (d.Kind == "agent.call" || d.Kind == "exception" || d.Kind == "os.package.changed" || d.Kind == "security.indicator") && counts[d.Kind] < 1000 && reserved[d.Kind]+sizes[i] <= maxTelemetryBytes/4 {
 				keep[d.ID] = true
 				counts[d.Kind]++
+				reserved[d.Kind] += sizes[i]
+				keptBytes += sizes[i]
 			}
 		}
 		for i := len(out) - 1; i >= 0 && len(keep) < 50000; i-- {
-			keep[out[i].ID] = true
+			if !keep[out[i].ID] && keptBytes+sizes[i] <= maxTelemetryBytes {
+				keep[out[i].ID] = true
+				keptBytes += sizes[i]
+			}
 		}
 		kept := out[:0]
 		for _, d := range out {
