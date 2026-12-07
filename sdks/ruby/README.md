@@ -1,6 +1,6 @@
-# KiwiDefender for Ruby and Rails — private preview
+# KiwiDefender for Ruby and Rails — preview
 
-Licensed under [Apache-2.0](LICENSE). Registry publication remains disabled during private validation.
+Licensed under [Apache-2.0](LICENSE). Registry publication remains disabled during preview validation.
 
 Cooperative, local request/job/tool admission and a fixed-command Linux runner.
 This SDK uses the same version-1 policy and fixtures as Go/Node. It is **not** a
@@ -8,7 +8,7 @@ WAF, payload scanner, authentication provider, global process hook or OS sandbox
 It is not published to RubyGems. Nothing is enabled by merely requiring the gem.
 See [capabilities.json](capabilities.json) for implemented/unsupported operations.
 
-## Install from the checked-out private repository
+## Install from the source checkout
 
 In the application's Gemfile (adjust the path to your checkout):
 

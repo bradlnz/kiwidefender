@@ -35,3 +35,7 @@ private temporary workspace after capture. The optional manual CI workflow store
 artifacts only; it does not write Git blobs, update branches or publish anything.
 
 Code scans and package details use labelled synthetic records, alongside the runtime and appliance fixtures. The AI settings page is removed.
+
+## License
+
+Licensed under the [Apache License 2.0](../../LICENSE).

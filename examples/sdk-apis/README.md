@@ -68,3 +68,7 @@ python3 examples/sdk-apis/test_apis.py http://10.10.0.31:8084 http://10.10.0.31:
 
 Services: `kiwidefender-sdk-node` and `kiwidefender-sdk-python`.
 Read SDK decisions with `journalctl -u kiwidefender-sdk-node -u kiwidefender-sdk-python`.
+
+## License
+
+Licensed under the [Apache License 2.0](../../LICENSE).

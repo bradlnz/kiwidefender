@@ -245,7 +245,7 @@ def main():
                 {"type": "library", "name": "github.com/vugu/vjson", "version": "v0.0.0-20200505061711-f9cbed27d3d9", "purl": "pkg:golang/github.com/vugu/vjson@v0.0.0-20200505061711-f9cbed27d3d9"},
                 {"type": "library", "name": "github.com/vugu/xxhash", "version": "v0.0.0-20191111030615-ed24d0179019", "purl": "pkg:golang/github.com/vugu/xxhash@v0.0.0-20191111030615-ed24d0179019"},
                 {"type":"library", "name":"github.com/pandatix/go-cvss", "version":"v0.6.4", "purl":"pkg:golang/github.com/pandatix/go-cvss@v0.6.4"},
-                {"type":"library", "name":"golang.org/x/mod", "version":"v0.40.0", "purl":"pkg:golang/golang.org/x/mod@v0.40.0"},
+                {"type":"library", "name":"golang.org/x/mod", "version":"v0.41.0", "purl":"pkg:golang/golang.org/x/mod@v0.41.0"},
                 {
                     "type": "library",
                     "name": "Go runtime and standard library",

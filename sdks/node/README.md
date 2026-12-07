@@ -1,6 +1,6 @@
 # @kiwidefender/node
 
-Licensed under [Apache-2.0](LICENSE). Registry publication remains disabled during private validation.
+Licensed under [Apache-2.0](LICENSE). Registry publication remains disabled during preview validation.
 
 **Local request and tool authorization for Node.js.** A versioned npm package with
 ES module and CommonJS entry points, TypeScript declarations, and no runtime dependencies.
@@ -17,7 +17,7 @@ service occur on its decision path.
 
 ## Install the verified archive
 
-Get the `.tgz` and `SHA256SUMS` from the private CI artifact or build them from a
+Get the `.tgz` and `SHA256SUMS` from the CI artifact or build them from a
 trusted checkout. Compare the checksum using a trusted copy of the checksum file.
 Then, from the consuming application:
 
@@ -203,7 +203,7 @@ interception, OS/Kubernetes enforcement, automatic async identity propagation,
 signed policy delivery, durable quarantine or portal policy administration. A direct
 runtime call or compromised application can bypass cooperative wrappers.
 
-Repository visibility remains private. This archive is unsigned; checksums detect
+The source repository is public; registry publication remains disabled. This archive is unsigned; checksums detect
 changes but do not establish publisher identity. `npm publish` is deliberately
 disabled and no automatic publishing workflow exists. A later reviewed registry
 release needs confirmed scope ownership, chosen private feed, credentials/trusted

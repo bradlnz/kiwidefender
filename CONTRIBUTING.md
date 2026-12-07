@@ -2,8 +2,8 @@
 
 KiwiDefender is a security engine for self-hosted infrastructure, licensed under
 [Apache-2.0](LICENSE). Contributions are under that license unless explicitly agreed
-otherwise. The repository is in private validation; this document does not authorize
-publication, a repository visibility change or a registry release.
+otherwise. The source is public; deployment validation is ongoing and packaged
+releases are not yet published.
 
 Use the Go toolchain in `.go-version`. Build with `make build portal`; run `make check`
 and checks relevant to your change. Fleet changes also require `make docker-fleet-test`;
@@ -17,4 +17,4 @@ Never commit local credentials, provider keys, event logs, databases or customer
 Report vulnerabilities privately according to `SECURITY.md`.
 
 Keep package publication disabled and CI permissions read-only. Release validation,
-secret/history review and explicit owner authorization must precede any public launch.
+secret/history review and explicit owner authorization must precede package publication.

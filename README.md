@@ -9,6 +9,11 @@
   in a portal and CouchDB database you operate yourself.
 </p>
 <p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-a3e635?style=flat-square" alt="License: Apache-2.0"></a>
+  <a href=".go-version"><img src="https://img.shields.io/badge/Go-1.26.8-22d3ee?style=flat-square&amp;logo=go&amp;logoColor=white" alt="Build toolchain: Go 1.26.8"></a>
+  <img src="https://img.shields.io/badge/status-preview-a78bfa?style=flat-square" alt="Status: preview">
+</p>
+<p align="center">
   <a href="docs/setup.md">Linux · Mac · Windows setup</a> ·
   <a href="#install-an-appliance">Install an appliance</a> ·
   <a href="#portal-preview">Screenshots</a> ·
@@ -16,10 +21,19 @@
   <a href="LICENSE">Apache-2.0</a>
 </p>
 
-> **Private validation, preparing for open-source release.** The source is licensed
-> under Apache-2.0. Repository visibility and registry publication remain private
-> until the release gates are complete. There is no public download or hosted service
-> to sign up for. This preview is not production certification.
+> **Open-source preview · Apache-2.0.** Build from source and run on your own
+> infrastructure. Published binary releases and registry packages are not yet
+> available. Deployment validation is ongoing; see the [release gates](docs/production.md).
+
+## Start here
+
+| I want to… | Guide |
+| --- | --- |
+| Run the portal and connect my first machine | [Setup](docs/setup.md) |
+| Scan a local repository | [Code scanning](docs/code-scanning.md) |
+| Instrument an application or agent | [SDKs](sdks/README.md) · [OpenTelemetry](docs/opentelemetry.md) |
+| Connect an AI client | [OAuth MCP](docs/mcp.md) · [Plugins and skills](docs/ai-integrations.md) |
+| Review deployment requirements | [Security](SECURITY.md) · [Validation](docs/production.md) |
 
 ## Built for self-hosted workloads
 
@@ -32,7 +46,7 @@ subscription is required.
 - **Package and patch evidence:** searchable installed inventory, package detail panels, available repository updates, observed version changes and OSV CVSS 2/3/4 severity.
 - **Agent activity:** explicitly instrumented tool/model calls, latency, outcomes and bounded metadata; no prompt or tool-result storage.
 - **Multiple appliances:** unique node credentials, HTTPS delivery, searchable tags, heartbeats and durable retry queues.
-- **Go + WebAssembly UI:** Vugu components render the console locally in your browser; no CDN or Node build toolchain.
+- **Go + WebAssembly UI:** Vugu components render the console in your browser, with locally bundled Monaco query and snippet editors.
 - **Your access controls:** first-launch administrator setup, Admin / Operator / Viewer accounts, and token-free local development after setup.
 - **Local code scans:** inspect dependency CVEs and local Semgrep source-security findings for Go, Python, JavaScript/TypeScript and Ruby without running repository scripts.
 - **OAuth MCP:** an optional read-only HTTP endpoint for external clients, with token introspection and explicit mappings to existing users. The AI settings page has been removed.
@@ -44,14 +58,12 @@ not an assurance that a workload is safe.
 
 ```mermaid
 flowchart LR
-  A[Linux agents and containers] -->|Inventory and source scan reports| P[KiwiDefender portal and OTLP ingest]
-  W[CtrlSignal web - DigitalOcean] -->|Requests, redacted SQL, HTTP spans| O[Central OTel collector - Proxmox VM 281]
-  J[Workers and control portal - VM 281] -->|Jobs, SQL and Redis spans| O
-  B[Storefront and admin browser] -->|CSRF-protected error reports| W
-  O -->|OTLP traces and exceptions, appliance token| P
-  O -->|Traces and metrics| G[Tempo and Prometheus - Grafana CT 120]
+  A[Linux appliances] -->|Inventory and scan reports| P[KiwiDefender portal]
+  S[Applications and agents] -->|Instrumented telemetry| O[OpenTelemetry collector]
+  O -->|OTLP traces and exceptions| P
   P --> D[(CouchDB)]
-  U[Operator browser] -->|Authenticated trace and query drill-down| P
+  U[Operator browser] -->|Authenticated console| P
+  C[AI clients] -->|Read-only OAuth MCP| P
 ```
 
 **Observability → Open trace → Inspect span** shows exported database query shapes,
@@ -78,8 +90,8 @@ one on each Linux host or VM; monitoring a guest does not monitor its hypervisor
 
 1. [Set up the central portal and CouchDB](docs/setup.md#central-portal-and-couchdb).
 2. [Provision a unique token and trusted index certificate](docs/setup.md#connect-a-linux-appliance) for this node.
-3. On a Linux systemd host, use a private, verified build for its architecture, or
-   run `make build` from your authorized source checkout. Then:
+3. On a Linux systemd host, use a verified build for its architecture, or
+   run `make build` from your source checkout. Then:
 
 ```sh
 chmod 600 ./edge-01.token
@@ -118,9 +130,13 @@ the installer. [Complete installation, Docker access, upgrades and troubleshooti
 
 ## Security portal
 
-On your central Linux machine, build the binaries and start development CouchDB:
+Clone the source, then build the binaries and start development CouchDB on Linux:
+Use the pinned Go toolchain in [`.go-version`](.go-version) and the prerequisites
+in [setup](docs/setup.md).
 
 ```sh
+git clone https://github.com/bradlnz/kiwidefender.git
+cd kiwidefender
 make build portal
 python3 scripts/setup_couchdb.py
 umask 077
@@ -194,7 +210,7 @@ and authenticated explanation APIs remain compatible for existing installations.
 
 ## AI plugins and skills
 
-The private [KiwiDefender plugin](integrations/kiwidefender) includes fleet
+The [KiwiDefender plugin](integrations/kiwidefender) includes fleet
 investigation and code-audit skills for **Codex and Claude Code**. Install both
 clients' standalone skills from this checkout:
 
@@ -211,16 +227,16 @@ project-scoped setup →](docs/ai-integrations.md)
 
 ## Current validation status
 
-This is an active private build. Automated checks cover the portal, role enforcement,
+This is an active preview. Automated checks cover the portal, role enforcement,
 CouchDB persistence, isolated Docker nodes, repository parsing/static checks and
 OAuth rejection paths. OAuth tests use a local test issuer; deployment against a
 selected real provider and MCP client still needs validation. Proxmox guest, native
-ARM64 and Mac/Windows guest setup remain release gates. No public release or
-repository visibility change is authorized by these development updates.
+ARM64 and Mac/Windows guest setup remain release gates for packaged releases.
 
 ## Portal preview
 
-These are fresh, unmodified browser captures of the running portal. The two demo
+These are unmodified browser captures of the portal; capture dates and provenance
+are recorded below. The two demo
 appliances, package updates and four `DEMO-ADVISORY` records are **synthetic documentation
 fixtures**, not assessments of deployed infrastructure. The process/container/call charts also
 use labelled demo metadata. Docker validation uses a separate disposable lab.
@@ -323,8 +339,8 @@ and capacity limits can omit older records.
 ## Contributing and license
 
 KiwiDefender is licensed under [Apache-2.0](LICENSE). See [CONTRIBUTING.md](CONTRIBUTING.md)
-for development checks. Public release, repository visibility changes and package
-publication remain on hold while functionality is validated. Report security issues
+for development checks. Packaged releases and registry publication remain on hold
+while functionality is validated. Report security issues
 privately as described in [SECURITY.md](SECURITY.md); do not include raw telemetry or secrets.
 
 ### Portal UI development (Go + Vugu WebAssembly)
@@ -332,8 +348,9 @@ privately as described in [SECURITY.md](SECURITY.md); do not include raw telemet
 The portal UI is implemented in `.vugu` components and Go under `ui/`.
 `make portal` generates the components, compiles the Go browser application to
 WebAssembly and embeds its assets in the portal binary. A modern browser with
-JavaScript and WebAssembly enabled is required. No Node build toolchain or CDN is
-needed; the first build downloads the pinned Go dependencies.
+JavaScript and WebAssembly enabled is required. The query and snippet editors use
+Monaco, also bundled by `make portal` using Node/npm from `ui/query`; no CDN is required.
+The first build downloads the pinned Go dependencies.
 
 `make portal-ui` rebuilds only the browser assets. After changing components, use
 `make portal-browser` to run desktop/mobile, setup/RBAC and runtime regression
@@ -341,8 +358,9 @@ checks (requires Python Playwright and Chromium). See [UI implementation](docs/p
 
 ### Kubernetes appliance
 
-The private cluster appliance scans supported images and accessible workload and
-RBAC configuration across namespaces, retaining cluster/resource identity. View
-normalized reports in **Kubernetes**. Scheduling starts suspended; validate your
+The cluster appliance scans supported images and accessible workload and
+RBAC configuration across namespaces, retaining cluster/resource identity.
+The portal no longer exposes Kubernetes navigation; previously ingested evidence
+is retained. Scheduling starts suspended; validate your
 lab before enabling it. Node filesystem and runtime evidence require a Linux node
 appliance. [Build, install and validate the cluster appliance](docs/kubernetes.md).

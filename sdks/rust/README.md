@@ -62,3 +62,7 @@ cargo package --manifest-path sdks/rust/Cargo.toml --allow-dirty
 Tests use the repository's shared policy and decision fixtures plus concurrent
 quota and sync/async admission checks. Packaging verifies the distributable crate;
 `publish = false` prevents accidental registry publishing.
+
+## License
+
+Licensed under the [Apache License 2.0](LICENSE).

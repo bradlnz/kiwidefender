@@ -6,6 +6,9 @@
   "dependencies": {
     "monaco-editor": "0.56.0"
   },
+  "overrides": {
+    "dompurify": "3.5.0"
+  },
   "devDependencies": {
     "esbuild": "0.28.2"
   }

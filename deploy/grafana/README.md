@@ -66,3 +66,7 @@ The global playlists can be applied using
 For the private LAN certificate authority, mount its certificate into each
 container and set `GRAFANA_CA_FILE`; Control's existing `CONTROL_OIDC_CA_FILE`
 is used as a fallback. HTTPS certificate and hostname verification stay enabled.
+
+## License
+
+Licensed under the [Apache License 2.0](../../LICENSE).

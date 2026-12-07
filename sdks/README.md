@@ -17,3 +17,7 @@ The .NET and Rust packages are local previews, not published registry packages.
 They provide policy activation, request/tool decisions, sync/async tool guards,
 per-process rate limits and bounded local decision queues. Framework adapters and
 telemetry export differ by language; follow each package's actual coverage.
+
+## License
+
+Licensed under the [Apache License 2.0](../LICENSE).

@@ -88,3 +88,7 @@ Run `bash sdks/dotnet/tests/scan.sh` with .NET 10 to verify automatic scanning,
 a known security diagnostic, metadata-only reporting, incremental builds and opt-out.
 
 Set `KIWIDEFENDER_SCAN_SNIPPETS=true` during the build to include up to five source lines per finding (300 characters per line). Lines mentioning common credential names are redacted; this is not a complete secret detector. Enable only for source you intend to share with portal readers. Snippets are loaded on demand in finding details and are excluded from AI explanation payloads.
+
+## License
+
+Licensed under the [Apache License 2.0](LICENSE).

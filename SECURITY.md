@@ -26,7 +26,7 @@ Report security concerns privately to the repository owner. Do not publish raw e
 
 ## Build and release
 
-Actions are pinned to verified upstream commit SHAs. Release packaging enforces the compiler pin and clean source tree. No container registry publication, host deployment or private signing credentials are configured. Checksums, dependency inventory and BUILDINFO are not signatures; verify the intended successful private Actions run and source commit. See docs/production.md for the canary, attestation and native ARM64 rollout gates.
+Actions are pinned to verified upstream commit SHAs. Release packaging enforces the compiler pin and clean source tree. No container registry publication, host deployment or private signing credentials are configured. Checksums, dependency inventory and BUILDINFO are not signatures; verify the intended successful Actions run and source commit. See docs/production.md for the canary, attestation and native ARM64 rollout gates.
 
 ## Optional local portal
 
