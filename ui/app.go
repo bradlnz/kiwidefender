@@ -117,7 +117,7 @@ type Nav struct {
 	Admin     bool
 }
 
-var navigation = []Nav{{"overview", "Overview", false}, {"observability", "Observability", false}, {"findings", "Findings", false}, {"index", "Fleet index", false}, {"graph", "Dependency graph", false}, {"security", "Security events", false}, {"code", "Code scans", false}, {"patches", "OS patches", false}, {"processes", "Local processes", false}, {"containers", "Local containers", false}, {"calls", "Local agent calls", false}, {"integrations", "Integrations", false}, {"users", "Users", true}, {"audit", "Activity log", true}}
+var navigation = []Nav{{"overview", "Overview", false}, {"observability", "Observability", false}, {"findings", "Findings", false}, {"index", "Fleet index", false}, {"graph", "Dependency graph", false}, {"security", "Security events", false}, {"code", "Code scans", false}, {"kubernetes", "Kubernetes", false}, {"patches", "OS patches", false}, {"processes", "Local processes", false}, {"containers", "Local containers", false}, {"calls", "Local agent calls", false}, {"integrations", "Integrations", false}, {"users", "Users", true}, {"audit", "Activity log", true}}
 var severities = []string{"ALL", "CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN", "NONE"}
 var statuses = []string{"open", "investigating", "accepted_risk", "resolved"}
 var recordKinds = []string{"", "package", "scan", "scan.history", "scan.removed", "os.package.changed", "security.indicator", "finding", "process.observed", "process.sample", "process.disappeared", "docker.sample", "docker.event", "agent.call"}

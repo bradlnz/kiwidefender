@@ -10,7 +10,7 @@
 </p>
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-a3e635?style=flat-square" alt="License: Apache-2.0"></a>
-  <a href=".go-version"><img src="https://img.shields.io/badge/Go-1.26.8-22d3ee?style=flat-square&amp;logo=go&amp;logoColor=white" alt="Build toolchain: Go 1.26.8"></a>
+  <a href=".go-version"><img src="https://img.shields.io/badge/Go-1.26.11-22d3ee?style=flat-square&amp;logo=go&amp;logoColor=white" alt="Build toolchain: Go 1.26.11"></a>
   <img src="https://img.shields.io/badge/status-preview-a78bfa?style=flat-square" alt="Status: preview">
 </p>
 <p align="center">
@@ -73,8 +73,7 @@ exceptions include bounded stacks linked to their page trace. See
 [OpenTelemetry ingestion](docs/opentelemetry.md) for field and retention limits.
 
 Code scanning analyzes source available to agents or container scan workers. It
-does not require Ghidra or binary decompilation. Kubernetes is not in the portal
-navigation; previously ingested cluster evidence is retained.
+does not require Ghidra or binary decompilation. The Kubernetes view shows cluster resource reports and their coverage.
 
 
 The collector and scanner observe and report; they do not install patches or kill
@@ -360,7 +359,6 @@ checks (requires Python Playwright and Chromium). See [UI implementation](docs/p
 
 The cluster appliance scans supported images and accessible workload and
 RBAC configuration across namespaces, retaining cluster/resource identity.
-The portal no longer exposes Kubernetes navigation; previously ingested evidence
-is retained. Scheduling starts suspended; validate your
+Open **Kubernetes** to inspect resource reports. Scheduling starts suspended; validate your
 lab before enabling it. Node filesystem and runtime evidence require a Linux node
 appliance. [Build, install and validate the cluster appliance](docs/kubernetes.md).

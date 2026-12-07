@@ -155,7 +155,8 @@ def main():
             assert modal.evaluate("el => getComputedStyle(el).transitionProperty.includes('transform')")
             assert page.locator("#content").bounding_box() == content_bounds, (content_bounds, page.locator("#content").bounding_box())
             expect(modal.get_by_role("heading", name="Source files", exact=True)).to_be_visible()
-            assert modal.locator(".source-explorer").bounding_box()["width"] <= 280
+            # Transformed dialogs can produce fractional-pixel bounding boxes.
+            assert modal.locator(".source-explorer").bounding_box()["width"] <= 281
             modal.locator("summary").filter(has_text="src").click()
             modal.locator("summary").filter(has_text="nested").click()
             modal.get_by_role("button", name="Open file src/nested/Helper.cs", exact=True).click()

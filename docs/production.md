@@ -17,8 +17,8 @@ ARM64 archives, rebuild them to compare checksums, and smoke-test the non-root
 scratch image. Artifacts stay within this private repository's Actions storage;
 nothing is automatically published to a registry, deployed, or made public.
 
-Release builds require exactly the toolchain in `.go-version` (Go 1.26.8) and a
-clean, committed tree. CI also tests Go 1.27.1. The Go 1.26 source-language baseline
+Release builds require exactly the toolchain in `.go-version` (Go 1.26.11) and a
+clean, committed tree. CI also tests Go 1.27.4. The Go 1.26 source-language baseline
 is not permission to ship an unsupported compiler's runtime. `make build` is for
 development; `make release` enforces the production compiler pin. Update that pin
 and the CI test matrix together after reviewing new security patches.

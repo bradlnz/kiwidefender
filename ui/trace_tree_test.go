@@ -25,11 +25,6 @@ func TestTraceTreeParentsOrphansAndCycles(t *testing.T) {
 	if roots[1].Note != "Parent span not retained" || roots[2].Note != "Invalid parent cycle" {
 		t.Fatal("missing or malformed parents not marked")
 	}
-	for _, nav := range navigation {
-		if nav.ID == "kubernetes" {
-			t.Fatal("Kubernetes still in navigation")
-		}
-	}
 }
 
 func TestTraceWaterfallTimingLayersAndExceptions(t *testing.T) {
@@ -55,4 +50,13 @@ func TestTraceWaterfallTimingLayersAndExceptions(t *testing.T) {
 	if roots[0].Offset != 0 || roots[0].Width != 1000 {
 		t.Fatal(roots[0].Offset, roots[0].Width)
 	}
+}
+
+func TestKubernetesNavigation(t *testing.T) {
+	for _, nav := range navigation {
+		if nav.ID == "kubernetes" && nav.Label == "Kubernetes" && !nav.Admin {
+			return
+		}
+	}
+	t.Fatal("Kubernetes view is missing from navigation")
 }
