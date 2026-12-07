@@ -2,10 +2,10 @@
 source 'https://rubygems.org'
 gemspec
 # Development/integration dependencies, not requirements of the standalone SDK.
-# Version verified against rails/rails releases on 2026-09-06.
-gem 'railties', '8.1.3.1'
-gem 'actionpack', '8.1.3.1'
-gem 'activejob', '8.1.3.1'
+# Rails security patch for the Action Pack advisories reported by Dependabot.
+gem 'railties', '8.1.4.1'
+gem 'actionpack', '8.1.4.1'
+gem 'activejob', '8.1.4.1'
 gem 'minitest', '~> 5.0'
 gem 'opentelemetry-sdk'
 gem 'opentelemetry-exporter-otlp'

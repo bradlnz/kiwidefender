@@ -16,7 +16,7 @@ In the application's Gemfile (adjust the path to your checkout):
 gem 'kiwidefender', path: '../kiwidefender/sdks/ruby'
 ```
 
-Use Ruby 3.3 or 3.4 with the integration-test results for Rails 8.1.3.1. Other
+Use Ruby 3.3 or 3.4 with the integration-test results for Rails 8.1.4.1. Other
 runtimes/frameworks are unverified. The Linux-only runner does not claim native
 Windows/macOS enforcement. The core requires the patched `json` gem (>= 2.19.2, < 3); Rails
 integration loads existing Active Support, Action Controller and Active Job.

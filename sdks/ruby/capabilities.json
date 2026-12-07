@@ -7,6 +7,6 @@
   "implemented": ["rack_admission", "rails_controller_guard", "active_job_perform_guard", "explicit_tool_guard", "fixed_command_runner_linux", "fiber_local_context", "bounded_decision_queue", "optional_otel_rails_pg", "explicit_function_spans", "browser_fetch_xhr_spans", "correlated_exceptions"],
   "unsupported": ["payload_inspection", "automatic_authentication", "signed_policy_distribution", "durable_decision_export", "kernel_enforcement", "global_spawn_interception", "variable_process_arguments", "websocket_hijack", "action_controller_live", "kubernetes_enforcement"],
   "fork_behavior": "inherited_engine_and_runner_fail_closed_until_reconstructed",
-  "runtime_validation": "CI targets Ruby 3.3 and 3.4 with Rails 8.1.3.1; consult completed workflow evidence",
+  "runtime_validation": "CI targets Ruby 3.3 and 3.4 with Rails 8.1.4.1; consult completed workflow evidence",
   "decision_delivery": "in_memory_bounded_1024_not_wired_to_portal"
 }
