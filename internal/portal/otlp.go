@@ -318,6 +318,9 @@ func otelSpanAttributes(attrs pcommon.Map) map[string]string {
 	for _, key := range []string{"db.query.text", "db.statement"} {
 		if value, ok := attrs.Get(key); ok && value.Type() == pcommon.ValueTypeStr {
 			out["db.query.text"] = diagnosticText(value.Str(), 2048)
+			if len(value.Str()) > 2048 {
+				out["kiwidefender.db.query_truncated"] = "true"
+			}
 			break
 		}
 	}

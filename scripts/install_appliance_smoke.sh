@@ -20,18 +20,15 @@ SOURCE_DIR=$TEST_ROOT/source
 COLLECTOR_DIR=$TEST_ROOT/etc/kiwidefender
 APPLIANCE_DIR=$TEST_ROOT/etc/kiwidefender-appliance
 BIN_DIR=$TEST_ROOT/bin
-UNIT_DIR=$TEST_ROOT/etc/systemd/system
+UNIT_DIR=$TEST_ROOT/etc/systemd/user
+STATE_DIR=$TEST_ROOT/state
 SYSTEMD_DIR=$TEST_ROOT/systemd
 # Only host administration is mocked. All installer file operations are real.
 uname() { printf 'Linux\n'; }
-id() {
-  if (( $# == 1 )); then printf '%s\n' "${TEST_UID:-0}"
-  elif [[ -e $TEST_ROOT/account ]]; then printf '12345\n'
-  else return 1; fi
-}
-useradd() { touch "$TEST_ROOT/account"; }
-getent() { printf 'kiwidefender:x:12345:\n'; }
-chown() { :; }
+id() { printf '%s\n' "${TEST_UID:-1000}"; }
+useradd() { exit 99; }
+chown() { exit 99; }
+sudo() { exit 99; }
 sync() { :; }
 systemctl() {
   printf '%s\n' "$*" >> "$TEST_ROOT/services"
@@ -54,7 +51,7 @@ reject --region $'brisbane\nBAD=1'
 reject --ca-file "$TEST_ROOT/edge.token"
 reject --unknown
 reject --region
-TEST_UID=1000 reject
+TEST_UID=0 reject
 chmod 0644 "$TEST_ROOT/edge.token"
 reject
 chmod 0600 "$TEST_ROOT/edge.token"
@@ -65,6 +62,9 @@ chmod 0600 "$TEST_ROOT/nul.token"
 reject --token-file "$TEST_ROOT/nul.token"
 [[ ! -e $TEST_ROOT/account && ! -e $TEST_ROOT/services ]]
 
+FAIL_SERVICE='--user show-environment' reject
+[[ ! -e $TEST_ROOT/etc/kiwidefender ]]
+: > "$TEST_ROOT/services"
 run
 cp "$TEST_ROOT/etc/kiwidefender/token" "$TEST_ROOT/original.token"
 cmp "$TEST_ROOT/edge.token" "$TEST_ROOT/etc/kiwidefender-appliance/token"
@@ -72,14 +72,14 @@ cmp "$TEST_ROOT/edge.token" "$TEST_ROOT/etc/kiwidefender-appliance/token"
 [[ $(stat -c '%a' "$TEST_ROOT/etc/kiwidefender-appliance") == 700 ]]
 [[ $(stat -c '%a' "$TEST_ROOT/bin/kiwidefender") == 755 ]]
 grep -qx 'KIWIDEFENDER_INDEX_URL=https://index.example:4330' "$TEST_ROOT/etc/kiwidefender-appliance/environment"
-grep -qx 'KIWIDEFENDER_INDEX_CA=' "$TEST_ROOT/etc/kiwidefender-appliance/environment"
+grep -qx 'KIWIDEFENDER_INDEX_CA=""' "$TEST_ROOT/etc/kiwidefender-appliance/environment"
 grep -qx 'KIWIDEFENDER_DOCKER_SOCKET=' "$TEST_ROOT/etc/kiwidefender-appliance/environment"
-printf '%s\n' daemon-reload 'enable kiwidefender kiwidefender-appliance' \
-  'restart kiwidefender' 'restart kiwidefender-appliance' \
-  'is-active --quiet kiwidefender kiwidefender-appliance' > "$TEST_ROOT/expected"
+printf '%s\n' '--user show-environment' '--user daemon-reload' '--user enable kiwidefender kiwidefender-appliance' \
+  '--user restart kiwidefender' '--user restart kiwidefender-appliance' \
+  '--user is-active --quiet kiwidefender kiwidefender-appliance' > "$TEST_ROOT/expected"
 cmp "$TEST_ROOT/expected" "$TEST_ROOT/services"
 for name in kiwidefender kiwidefender-appliance; do
-  cmp "$TEST_ROOT/source/deploy/$name.service" "$TEST_ROOT/etc/systemd/system/$name.service"
+  cmp "$TEST_ROOT/source/deploy/$name.user.service" "$TEST_ROOT/etc/systemd/user/$name.service"
 done
 # Release layout, loopback support and upgrades retain the collector token.
 mv "$TEST_ROOT/source/bin/kiwidefender" "$TEST_ROOT/source/kiwidefender"
@@ -92,6 +92,6 @@ printf '%064d\n' 2 > "$TEST_ROOT/edge.token"
 reject
 printf '%064d\n' 1 > "$TEST_ROOT/edge.token"
 cmp "$TEST_ROOT/edge.token" "$TEST_ROOT/etc/kiwidefender-appliance/token"
-FAIL_SERVICE='restart kiwidefender' reject
+FAIL_SERVICE='--user restart kiwidefender' reject
 if grep -q 'Installed and started' "$TEST_ROOT/output"; then exit 1; fi
 printf '%s\n' 'Installer smoke passed: validation, dry run, installation, upgrades, credential preservation and service failures.'

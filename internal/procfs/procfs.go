@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,6 +25,7 @@ type Snapshot struct {
 	Processes  map[int]model.Process
 	Present    map[int]bool
 	ReadErrors int
+	Limited    bool
 }
 
 type Reader struct {
@@ -113,16 +115,33 @@ func ParseStat(data string, pageSize uint64) (model.Process, error) {
 // ContainerID handles Docker's cgroupfs, systemd and rootless systemd layouts.
 // It deliberately does not classify arbitrary 64-character cgroups as Docker.
 func ContainerID(data string) string {
+	id, _, _ := ContainerIdentity(data)
+	return id
+}
+
+var podCgroup = regexp.MustCompile(`(?:^|[-/])pod([a-f0-9]{8}[-_][a-f0-9]{4}[-_][a-f0-9]{4}[-_][a-f0-9]{4}[-_][a-f0-9]{12})(?:\.slice)?(?:/|$)`)
+
+func ContainerIdentity(data string) (string, string, string) {
 	for _, line := range strings.Split(data, "\n") {
 		fields := strings.SplitN(line, ":", 3)
 		if len(fields) != 3 {
 			continue
 		}
 		parts := strings.Split(fields[2], "/")
+		pod := ""
+		if match := podCgroup.FindStringSubmatch(fields[2]); len(match) > 1 && strings.Contains(fields[2], "kubepods") {
+			pod = strings.ReplaceAll(match[1], "_", "-")
+		}
 		for i, part := range parts {
-			id := ""
+			id, runtime := "", "docker"
 			if strings.HasPrefix(part, "docker-") && strings.HasSuffix(part, ".scope") {
 				id = strings.TrimSuffix(strings.TrimPrefix(part, "docker-"), ".scope")
+			} else if pod != "" && strings.HasPrefix(part, "cri-containerd-") && strings.HasSuffix(part, ".scope") {
+				id, runtime = strings.TrimSuffix(strings.TrimPrefix(part, "cri-containerd-"), ".scope"), "containerd"
+			} else if pod != "" && strings.HasPrefix(part, "crio-") && strings.HasSuffix(part, ".scope") {
+				id, runtime = strings.TrimSuffix(strings.TrimPrefix(part, "crio-"), ".scope"), "cri-o"
+			} else if pod != "" && i > 0 && strings.HasPrefix(parts[i-1], "pod") {
+				id, runtime = part, "cri"
 			} else if i > 0 && parts[i-1] == "docker" {
 				id = part
 			}
@@ -137,11 +156,11 @@ func ContainerID(data string) string {
 				}
 			}
 			if valid {
-				return id
+				return id, runtime, pod
 			}
 		}
 	}
-	return ""
+	return "", "", ""
 }
 
 func (r *Reader) Read(pid int) (model.Process, error) {
@@ -177,7 +196,7 @@ func (r *Reader) Read(pid int) (model.Process, error) {
 		}
 	}
 	if cgroup, err := os.ReadFile(filepath.Join(dir, "cgroup")); err == nil {
-		p.ContainerID = ContainerID(string(cgroup))
+		p.ContainerID, p.ContainerRuntime, p.PodUID = ContainerIdentity(string(cgroup))
 	}
 	if data, err := os.ReadFile(filepath.Join(dir, "io")); err == nil {
 		s := bufio.NewScanner(strings.NewReader(string(data)))
@@ -214,6 +233,10 @@ func (r *Reader) Read(pid int) (model.Process, error) {
 func (r *Reader) Snapshot() (Snapshot, error) { return r.SnapshotContext(context.Background()) }
 
 func (r *Reader) SnapshotContext(ctx context.Context) (Snapshot, error) {
+	return r.SnapshotLimit(ctx, 0)
+}
+
+func (r *Reader) SnapshotLimit(ctx context.Context, limit int) (Snapshot, error) {
 	s := Snapshot{At: time.Now(), Processes: make(map[int]model.Process), Present: make(map[int]bool)}
 	entries, err := os.ReadDir(r.Root)
 	if err != nil {
@@ -226,6 +249,10 @@ func (r *Reader) SnapshotContext(ctx context.Context) (Snapshot, error) {
 		pid, err := strconv.Atoi(e.Name())
 		if err != nil || pid <= 0 || !e.IsDir() {
 			continue
+		}
+		if limit > 0 && len(s.Present) >= limit {
+			s.Limited = true
+			break
 		}
 		s.Present[pid] = true
 		p, err := r.Read(pid)

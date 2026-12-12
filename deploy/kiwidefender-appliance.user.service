@@ -1,0 +1,20 @@
+[Unit]
+Description=KiwiDefender scanner and telemetry appliance
+After=network.target kiwidefender.service
+Wants=network.target
+
+[Service]
+Type=simple
+EnvironmentFile="%h/.config/kiwidefender-appliance/environment"
+ExecStart="%h/.local/bin/kiwidefender-scan" --index-url=${KIWIDEFENDER_INDEX_URL} "--token-file=%h/.config/kiwidefender-appliance/token" --ca-file=${KIWIDEFENDER_INDEX_CA} "--events-dir=%h/.local/share/kiwidefender" "--spool-dir=%h/.local/share/kiwidefender-appliance" --docker-socket=${KIWIDEFENDER_DOCKER_SOCKET} --tag environment=${KIWIDEFENDER_ENVIRONMENT} --tag region=${KIWIDEFENDER_REGION}
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=35
+UMask=0077
+NoNewPrivileges=true
+LimitNOFILE=512
+MemoryMax=512M
+TasksMax=128
+
+[Install]
+WantedBy=default.target

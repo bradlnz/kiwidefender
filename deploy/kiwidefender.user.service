@@ -1,0 +1,25 @@
+[Unit]
+Description=KiwiDefender process, Docker and agent-call monitor
+After=network.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+# Safe native default: Docker disabled. See deployment.md for explicit opt-in.
+ExecStart="%h/.local/bin/kiwidefender" "--data-dir=%h/.local/share/kiwidefender" "--token-file=%h/.config/kiwidefender/token" "--ingest-socket=%t/kiwidefender/ingest.sock" --docker-socket=
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+UMask=0077
+RuntimeDirectory=kiwidefender
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=restart
+NoNewPrivileges=true
+LimitNOFILE=4096
+MemoryMax=256M
+TasksMax=64
+
+[Install]
+WantedBy=default.target

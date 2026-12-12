@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/bradlnz/kiwidefender/internal/model"
 	"io"
 	"net/http"
 	"net/url"
@@ -43,6 +44,7 @@ type Finding struct {
 }
 
 type Report struct {
+	Kubernetes     *model.Kubernetes `json:"kubernetes,omitempty"`
 	Code           *CodeAnalysis     `json:"code,omitempty"`
 	Format         string            `json:"format"`
 	Artifact       string            `json:"artifact"`

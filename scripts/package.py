@@ -180,6 +180,8 @@ def main():
         )
         for path in (
             "deploy/kiwidefender-appliance.service",
+            "deploy/kiwidefender.user.service",
+            "deploy/kiwidefender-appliance.user.service",
             "deploy/kiwidefender-index.conf",
             "deploy/appliance.environment.example",
             "docs/fleet.md",

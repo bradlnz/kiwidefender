@@ -1,8 +1,8 @@
-# Copy to /etc/kiwidefender-appliance/environment; mode 0600.
+# Copy to ~/.config/kiwidefender-appliance/environment; mode 0600.
 # Supply a certificate hostname reachable from the appliance.
 KIWIDEFENDER_INDEX_URL=https://index.example:4330
 # Empty uses the operating system trust store.
-KIWIDEFENDER_INDEX_CA=/etc/kiwidefender-appliance/index-ca.crt
+KIWIDEFENDER_INDEX_CA=
 # Empty disables optional container package inventory.
 KIWIDEFENDER_DOCKER_SOCKET=
 KIWIDEFENDER_ENVIRONMENT=production

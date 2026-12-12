@@ -2,7 +2,7 @@ GO ?= go
 VERSION ?= dev
 
 .PHONY: build scanner test smoke resilience docker-test bench check release fuzz smoke-race portal portal-test portal-browser node-test
-build:
+build: kube
 	mkdir -p bin
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/kiwidefender ./cmd/kiwidefender
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/kiwidefender-scan ./cmd/kiwidefender-scan
@@ -118,3 +118,8 @@ docker-fleet-test: build portal
 .PHONY: portal-ui
 portal-ui:
 	GO=$(GO) python3 scripts/build_portal_ui.py
+
+.PHONY: kube
+kube:
+	mkdir -p bin
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/kiwidefender-kube ./cmd/kiwidefender-kube

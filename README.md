@@ -151,7 +151,7 @@ one on each Linux host or VM; monitoring a guest does not monitor its hypervisor
 
 ```sh
 chmod 600 ./edge-01.token
-sudo bash scripts/install_appliance.sh \
+bash scripts/install_appliance.sh \
   --index-url=https://index.example:4330 \
   --token-file=./edge-01.token \
   --environment=production \
@@ -163,11 +163,15 @@ sudo bash scripts/install_appliance.sh \
 Replace the example hostname and paths with your deployment values. Remove
 `--dry-run` to install and start both services. Omit `--ca-file` when the index
 certificate is already trusted by the host. The installer does not download
-binaries or provision the central server, certificates or firewall.
+binaries or provision the central server, certificates or firewall. No `sudo` is
+needed: binaries live in `~/.local/bin`, private configuration in `~/.config`,
+and state in `~/.local/share`. Services run as your user via `systemctl --user`.
+Host visibility follows your existing permissions; continued operation after logout
+depends on the host’s user-manager policy.
 
 ```sh
-sudo systemctl is-active kiwidefender kiwidefender-appliance
-sudo journalctl -u kiwidefender -u kiwidefender-appliance -n 50 --no-pager
+systemctl --user is-active kiwidefender kiwidefender-appliance
+journalctl --user -u kiwidefender -u kiwidefender-appliance -n 50 --no-pager
 ```
 
 Confirm this node is **CONNECTED** in **Fleet index**, with package inventory and

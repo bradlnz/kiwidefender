@@ -84,6 +84,8 @@ type ObservedException struct {
 }
 
 type Observability struct {
+	SQLGroups           []*SQLGroup         `json:"sql_groups"`
+	SQLGroupCount       int                 `json:"sql_group_count"`
 	ExceptionIssues     []ExceptionIssue    `json:"exception_issues"`
 	ExceptionIssueCount int                 `json:"exception_issue_count"`
 	Exceptions          int                 `json:"exceptions"`
@@ -161,6 +163,7 @@ func aggregateObservability(records []Document, now time.Time, window time.Durat
 		samples[key].add(*value)
 	}
 	exceptionCounts := map[string]int{}
+	sql := sqlGroups{}
 	services, traces, seen := map[string]*ObservedService{}, map[string]*ObservedTrace{}, map[string]bool{}
 	for _, d := range records {
 		if appliance != "" && d.ApplianceID != appliance {
@@ -248,6 +251,7 @@ func aggregateObservability(records []Document, now time.Time, window time.Durat
 				continue
 			}
 			seen[spanKey] = true
+			sql.add(d.ApplianceID, call)
 			out.CallMetrics.add(call)
 			out.Buckets[i].CallMetrics.add(call)
 			name := call.Service
@@ -327,6 +331,9 @@ func aggregateObservability(records []Document, now time.Time, window time.Durat
 		return out.Traces[i].ApplianceID+out.Traces[i].TraceID < out.Traces[j].ApplianceID+out.Traces[j].TraceID
 	})
 	out.ServiceCount, out.TraceCount = len(out.Services), len(out.Traces)
+	out.SQLGroups = sql.finish()
+	out.SQLGroupCount = len(out.SQLGroups)
+	out.SQLGroups = out.SQLGroups[:min(len(out.SQLGroups), 50)]
 	out.Services, out.Traces = out.Services[:min(len(out.Services), 50)], out.Traces[:min(len(out.Traces), 50)]
 	return out
 }

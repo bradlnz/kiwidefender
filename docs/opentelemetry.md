@@ -108,6 +108,28 @@ rejected through OTLP partial-success responses; filter them upstream if the
 same Collector receives general logs. Separate exports of the same error may
 count as separate events unless their identity, timestamp and diagnostic match.
 
+## SQL call analysis
+
+**Observability → SQL call analysis → Analyze SQL** groups received database spans
+by appliance, service namespace/name, system, database, reported operation and exact
+retained query text. It shows the 50 groups with the highest summed duration within
+the selected time range and appliance filter. Supported systems are PostgreSQL,
+MySQL/MariaDB, SQLite, SQL Server, Oracle and `other_sql`, using current or legacy
+OpenTelemetry system attributes. Other database types are excluded.
+
+Each group shows calls, P50/P95, reported errors, summed duration and the maximum
+reported returned-row count (missing counts remain unknown). Fixed review signals
+identify calls lasting at least 1 second, errors, at least 10 identical queries in
+one received trace, results of at least 10,000 rows, and reported DROP/TRUNCATE/ALTER
+operations. These are investigation hints, not proof of an attack or N+1 behavior.
+No SQL is parsed, executed or sent to an AI provider. Reported operations are not
+inferred from query text; sampling, retention and exporter omissions limit coverage.
+
+Truncated queries, queries at the capture limit and missing text cannot establish
+repeated-query identity. Exporter-side truncation cannot be detected. Totals may
+include overlapping spans. **Open latest trace** links each group to the waterfall,
+span details and correlated exceptions. Redact SQL literals before export.
+
 ## Request investigation tabs
 
 HTTP span details and HTTP threat alerts have **Overview**, **Headers**, **Body**

@@ -71,7 +71,7 @@ func (s *Store) ApplyEvents(b []byte, appliance string) error {
 			value = indicator
 		case "process.observed", "process.sample":
 			var p model.Process
-			if strictJSON(e.Data, &p) != nil || p.Key == "" || len(p.Key) > 128 || len(p.Name) > 256 || p.PID < 0 || p.PPID < 0 || len(p.ContainerID) > 128 {
+			if strictJSON(e.Data, &p) != nil || p.Key == "" || len(p.Key) > 128 || len(p.Name) > 256 || p.PID < 0 || p.PPID < 0 || len(p.ContainerID) > 128 || len(p.PodUID) > 128 || len(p.ContainerRuntime) > 32 {
 				return errors.New("invalid process")
 			}
 			if x := p.Executable; x != nil {

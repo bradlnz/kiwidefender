@@ -68,7 +68,7 @@ func (c *Root) observability() {
 		services.Empty = "No instrumented calls in this range"
 		services.Hint = "Infrastructure samples alone do not report application requests or traces."
 	}
-	c.Panels = append(c.Panels, c.exceptionIssuePanel(o), services, c.tracePanel(o.List("traces")), c.exceptionPanel(o.List("recent_exceptions"), c.ExceptionQuery))
+	c.Panels = append(c.Panels, c.sqlPanel(o), c.exceptionIssuePanel(o), services, c.tracePanel(o.List("traces")), c.exceptionPanel(o.List("recent_exceptions"), c.ExceptionQuery))
 }
 
 func (c *Root) exceptionIssuePanel(o Object) *PanelData {

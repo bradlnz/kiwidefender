@@ -95,7 +95,7 @@ above. The central HTTPS ingestion listener must be reachable from this host;
 the administrator token and browser port are not used by appliances.
 
 ```sh
-sudo bash scripts/install_appliance.sh \
+bash scripts/install_appliance.sh \
   --index-url=https://index.example:4330 \
   --token-file=./edge-01.token \
   --environment=production \
@@ -107,51 +107,50 @@ Omit `--ca-file` for system certificate trust. Add `--dry-run` to validate the
 inputs and preview installation without changing files, accounts or services.
 The input token must be a private regular file (mode 0600).
 
-The installer creates the service account, installs both binaries and existing
-systemd templates, generates a separate collector token only if missing, writes
+The installer runs as your non-root user, installs binaries under `~/.local/bin`
+and user units under `~/.config/systemd/user`, generates a separate private
+collector token only if missing, writes
 the appliance configuration and starts both services. Repeat the same command for
 an upgrade: it preserves the collector token and existing state, and refuses a
 different appliance token (use the rotation procedure below). It rewrites the
 appliance environment from the supplied options with Docker disabled; systemd
 drop-ins are preserved. It does not download binaries or configure the central
-server, certificates or firewall.
+server, certificates or firewall. Configuration lives in `~/.config/kiwidefender`
+and `~/.config/kiwidefender-appliance`; state lives under the corresponding
+`~/.local/share` directories. It never invokes `sudo`, creates accounts or changes
+groups. A systemd user manager must be available; its existing logout policy
+determines whether services continue after logout. Collection is limited to
+resources accessible to that user. Existing system services are not migrated.
+See [the setup guide](setup.md#2-install-both-appliance-services) for these limits.
 
-Check `sudo journalctl -u kiwidefender -u kiwidefender-appliance -n 50 --no-pager`
+Check `journalctl --user -u kiwidefender -u kiwidefender-appliance -n 50 --no-pager`
 and **Fleet index** for heartbeat, inventory, delivery and coverage errors. Service
 startup alone does not confirm successful delivery.
 
 ### Manual installation
 
-Install the collector using its existing service template. It writes private
-`/var/lib/kiwidefender/events.jsonl` metadata. Then:
+The installer is the supported user-service setup. For a non-systemd host, run
+both binaries under an existing supervisor as the same non-root user, with private
+credentials and writable state directories. Keep the collector's events directory
+readable by the scanner. Do not grant root or Docker-group access merely to silence
+a coverage warning. Review native tool availability and package database access.
 
-1. Install `kiwidefender-scan` at `/usr/local/bin/kiwidefender-scan`.
-2. Create `/etc/kiwidefender-appliance` mode 0700, owned by `kiwidefender`.
-   Install that appliance's token as `token`, mode 0600, with the same owner.
-3. Copy `deploy/appliance.environment.example` to that directory as `environment`.
-   Set the real HTTPS hostname and nonempty environment/region tags. Set
-   `KIWIDEFENDER_INDEX_CA` to a locally installed CA certificate, or leave it empty
-   for system trust. Docker is disabled unless explicitly configured and authorised.
-4. Install `deploy/kiwidefender-appliance.service`, run `systemctl daemon-reload`,
-   and enable/start the service. Confirm its journal has no delivery or coverage
-   errors. Check **Fleet index** for its identity, heartbeat, package records and tags.
+Start the collector with Docker disabled:
 
-The template shares the collector UID to read its logs; this is not strong UID
-isolation. Its sandbox hides home directories. Review package database permissions,
-native tools, resource limits and service hardening on each target distribution.
-Do not grant root or Docker-group access merely to silence a warning. Non-systemd
-hosts can run the same binaries under their existing supervisor with equivalent
-private credentials, writable spool and read-only collector access.
+```sh
+kiwidefender --data-dir="$HOME/.local/share/kiwidefender" \
+  --token-file="$HOME/.config/kiwidefender/token" --docker-socket=
+```
 
 A foreground appliance command is:
 
 ```sh
 kiwidefender-scan \
   --index-url=https://index.example:4330 \
-  --token-file=/etc/kiwidefender-appliance/token \
-  --ca-file=/etc/kiwidefender-appliance/index-ca.crt \
-  --events-dir=/var/lib/kiwidefender \
-  --spool-dir=/var/lib/kiwidefender-appliance \
+  --token-file="$HOME/.config/kiwidefender-appliance/token" \
+  --ca-file="$HOME/.config/kiwidefender-appliance/index-ca.crt" \
+  --events-dir="$HOME/.local/share/kiwidefender" \
+  --spool-dir="$HOME/.local/share/kiwidefender-appliance" \
   --tag environment=production --tag region=brisbane
 ```
 

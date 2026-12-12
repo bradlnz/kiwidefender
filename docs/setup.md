@@ -48,15 +48,11 @@ make build portal
 ./bin/kiwidefender-portal --version
 ```
 
-For Ubuntu/Debian, the non-Go build/setup prerequisites can be installed with:
-
-```sh
-sudo apt-get update
-sudo apt-get install -y git make python3 openssl ca-certificates
-```
-
-The appliance installer itself does not require Go when verified binaries already
-exist. Native package-query tools must remain available to its service account.
+Build/setup prerequisites are Git, Make, Python 3, OpenSSL and a trusted CA bundle.
+The appliance installer needs Bash, coreutils, OpenSSL and a running systemd user
+manager. With verified binaries it needs neither Go nor Python, and it does not
+install system packages or request root access. Native package-query tools must
+already be readable/executable by the installing user.
 For the central development database, install [Docker Engine and the Compose plugin](https://docs.docker.com/engine/install/)
 and verify `docker version` and `docker compose version` as your operator account.
 Appliances need Docker access only when container monitoring is deliberately enabled.
@@ -172,7 +168,7 @@ or extracted private build. The token must be a private regular file:
 
 ```sh
 chmod 600 ./edge-01.token
-sudo bash scripts/install_appliance.sh \
+bash scripts/install_appliance.sh \
   --index-url=https://index.example:4330 \
   --token-file=./edge-01.token \
   --environment=production \
@@ -182,9 +178,19 @@ sudo bash scripts/install_appliance.sh \
 ```
 
 After reviewing the preview, repeat without `--dry-run`. Omit `--ca-file` when the
-certificate chains to the system trust store. The script creates the service
-account, installs collector/scanner binaries and systemd units, creates a separate
-collector token if missing, and starts both services. It does not install patches.
+certificate chains to the system trust store. Run as the intended non-root user;
+root is rejected. The script installs binaries in `~/.local/bin`, configuration in
+`~/.config/kiwidefender{,-appliance}`, state in `~/.local/share/kiwidefender{,-appliance}`,
+and units in `~/.config/systemd/user`. It creates a separate private collector token
+if missing and starts both services with `systemctl --user`. It does not create
+accounts, change groups, install patches or request elevated permissions.
+
+An available user manager is required. Services start with that manager and may
+stop after logout unless the host already permits it to remain running. The
+installer does not change that policy. Existing system installations are left
+untouched; coordinate their retirement before enabling a second collector.
+Visibility is limited to the user's accessible processes, journals and package
+databases; review coverage warnings rather than granting additional privileges.
 
 It preserves existing state and credentials on upgrades. A different appliance
 token requires the [rotation procedure](fleet.md#rotation-retry-and-retention).
@@ -197,30 +203,23 @@ Docker socket is `/var/run/docker.sock`, review the [Docker privilege boundary](
 first: socket access can control the host even with a read-only filesystem mount.
 An independently enforced read-only API proxy is the stronger isolation option.
 
-For an explicitly trusted local Docker-group deployment, confirm the socket group
-with `stat -c '%G %g' /var/run/docker.sock`. If it is `docker`, run
-`sudo systemctl edit kiwidefender` and add:
+Use only a socket your user can already access, preferably a rootless Docker
+socket or restricted API proxy. The installer does not change group memberships.
+For example, configure the collector with `systemctl --user edit kiwidefender`:
 
 ```ini
 [Service]
-SupplementaryGroups=docker
 ExecStart=
-ExecStart=/usr/local/bin/kiwidefender --data-dir=/var/lib/kiwidefender --token-file=/etc/kiwidefender/token --ingest-socket=/run/kiwidefender/ingest.sock --docker-socket=/var/run/docker.sock
+ExecStart="%h/.local/bin/kiwidefender" "--data-dir=%h/.local/share/kiwidefender" "--token-file=%h/.config/kiwidefender/token" "--ingest-socket=%t/kiwidefender/ingest.sock" "--docker-socket=%t/docker.sock"
 ```
 
-Run `sudo systemctl edit kiwidefender-appliance` and add:
-
-```ini
-[Service]
-SupplementaryGroups=docker
-```
-
-Set `KIWIDEFENDER_DOCKER_SOCKET=/var/run/docker.sock` in the existing private
-`/etc/kiwidefender-appliance/environment`, preserving its URL and tags. Then:
+Set `KIWIDEFENDER_DOCKER_SOCKET` in the existing private
+`~/.config/kiwidefender-appliance/environment` to the actual absolute socket path
+(for example `/run/user/1000/docker.sock`), preserving the URL and tags. Then:
 
 ```sh
-sudo systemctl daemon-reload
-sudo systemctl restart kiwidefender kiwidefender-appliance
+systemctl --user daemon-reload
+systemctl --user restart kiwidefender kiwidefender-appliance
 ```
 
 The portal does not need the Docker socket or Docker-group membership. Running the
@@ -230,8 +229,8 @@ review this setting after upgrades.
 ### 4. Verify two independent nodes
 
 ```sh
-sudo systemctl is-active kiwidefender kiwidefender-appliance
-sudo journalctl -u kiwidefender -u kiwidefender-appliance -n 50 --no-pager
+systemctl --user is-active kiwidefender kiwidefender-appliance
+journalctl --user -u kiwidefender -u kiwidefender-appliance -n 50 --no-pager
 ```
 
 In **Fleet index**, confirm `edge-01` is connected. Filter by that appliance and
@@ -336,7 +335,7 @@ host collector and a disposable workload container; it requires host Docker acce
 
 | Symptom | Check |
 | --- | --- |
-| Telemetry unavailable or stale | Collector/scanner journals; actual `--events-dir`; its 0700 directory/0600 files must be readable by the service account. System collector data is normally `/var/lib/kiwidefender`, not an old checkout's `./data`. A fleet-only portal uses forwarded records. |
+| Telemetry unavailable or stale | Collector/scanner journals; actual `--events-dir`; its 0700 directory/0600 files must be readable by the service account. User-service collector data is `~/.local/share/kiwidefender`, not an old checkout's `./data`. A fleet-only portal uses forwarded records. |
 | Node missing | Central ingestion enabled, TCP 4330 reachable, matching certificate SAN and CA trust, unique correct appliance token, successful queue delivery. Never disable TLS verification. |
 | Packages exist but no OS updates | Update availability is currently native `checkupdates` on pacman and cached `apt list --upgradable` on dpkg. Unsupported managers/alternate roots report unavailable; check scan warnings and repository-cache age. |
 | Containers missing | Docker socket path/group, explicit collector socket option and scanner environment setting; verify readable package databases inside the workloads. |

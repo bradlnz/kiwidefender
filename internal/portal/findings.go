@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"github.com/bradlnz/kiwidefender/internal/model"
 	"io"
 	"net/url"
 	"sort"
@@ -34,6 +35,7 @@ type Finding struct {
 	Status         string               `json:"status"`
 }
 type Scan struct {
+	Kubernetes     *model.Kubernetes     `json:"kubernetes,omitempty"`
 	Code           *scanner.CodeAnalysis `json:"code,omitempty"`
 	Format         string                `json:"format,omitempty"`
 	ID             string                `json:"id"`
@@ -66,8 +68,16 @@ func ParseReport(b []byte, applianceID string) (Scan, error) {
 	var scan Scan
 	decoder := json.NewDecoder(bytes.NewReader(b))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&scan) != nil || decoder.Decode(&struct{}{}) != io.EOF || scan.Format != "kiwidefender.scan/v1" || (scan.Source != "kiwidefender_osv" && !(scan.Source == "kiwidefender_code" && scan.ArtifactType == "repository") && !(scan.Source == "kiwidefender_trivy" && scan.ArtifactType == "kubernetes_resource")) || scan.ID != "" || scan.ApplianceID != "" || !scan.ReceivedAt.IsZero() || applianceID == "" || len(applianceID) > 128 || scan.Artifact == "" || len(scan.Artifact) > 512 || !validArtifactType(scan.ArtifactType) || len(scan.ImageID) > 256 || scan.ScannedAt.IsZero() || scan.ScannedAt.After(time.Now().Add(5*time.Minute)) || len(scan.ScannerVersion) > 64 || scan.Packages < 0 || scan.Packages > 10000 || len(scan.Tags) > 32 || len(scan.Warnings) > 32 || len(scan.Findings) > maxScanFindings || (scan.Packages == 0 && len(scan.Findings) > 0 && scan.ArtifactType != "repository" && scan.ArtifactType != "kubernetes_resource") {
+	if decoder.Decode(&scan) != nil || decoder.Decode(&struct{}{}) != io.EOF || scan.Format != "kiwidefender.scan/v1" || (scan.Source != "kiwidefender_osv" && !(scan.Source == "kiwidefender_code" && scan.ArtifactType == "repository") && !(scan.Source == "kiwidefender_kubernetes" && scan.ArtifactType == "kubernetes_resource") && !(scan.Source == "kiwidefender_trivy" && scan.ArtifactType == "kubernetes_resource")) || scan.ID != "" || scan.ApplianceID != "" || !scan.ReceivedAt.IsZero() || applianceID == "" || len(applianceID) > 128 || scan.Artifact == "" || len(scan.Artifact) > 512 || !validArtifactType(scan.ArtifactType) || len(scan.ImageID) > 256 || scan.ScannedAt.IsZero() || scan.ScannedAt.After(time.Now().Add(5*time.Minute)) || len(scan.ScannerVersion) > 64 || scan.Packages < 0 || scan.Packages > 10000 || len(scan.Tags) > 32 || len(scan.Warnings) > 32 || len(scan.Findings) > maxScanFindings || (scan.Packages == 0 && len(scan.Findings) > 0 && scan.ArtifactType != "repository" && scan.ArtifactType != "kubernetes_resource") {
 		return fail()
+	}
+	if scan.Source == "kiwidefender_kubernetes" && scan.Kubernetes == nil {
+		return fail()
+	}
+	if k := scan.Kubernetes; k != nil {
+		if scan.Source != "kiwidefender_kubernetes" || k.Validate(time.Now()) != nil || scan.Artifact != k.Artifact() || scan.Tags["cluster"] != k.Cluster || scan.Tags["namespace"] != k.Namespace || scan.Tags["kind"] != strings.ToLower(k.Kind) {
+			return fail()
+		}
 	}
 	scan.ApplianceID = label(applianceID, 128)
 	if scan.Code != nil && (scan.ArtifactType != "repository" || scanner.ValidateCodeAnalysis(scan.Code) != nil) {

@@ -4,33 +4,38 @@ import os
 import sys
 import time
 from playwright.sync_api import expect, sync_playwright
-from portal_smoke import PortalHarness
+from portal_smoke import PortalHarness, navigate
+
+
+def demo_trace():
+    start = time.time_ns() - 1_000_000_000
+    trace = 'a' * 32
+    def attrs(values):
+        return [{'key': key, 'value': {'stringValue': value}} for key, value in values.items()]
+    spans = []
+    for index, (name, kind, offset, duration, metadata) in enumerate([
+        ('browser GET', 3, 0, 100, {'kiwidefender.layer': 'frontend'}),
+        ('GET /orders', 2, 10, 80, {}),
+        ('Orders#create', 1, 20, 60, {}),
+        ('SELECT orders', 3, 50, 25, {'db.system': 'postgresql', 'db.operation.name': 'SELECT', 'db.namespace': 'demo-orders', 'db.response.returned_rows': '12000', 'db.statement': 'SELECT * FROM orders WHERE id = ?'}),
+    ]):
+        span = dict(traceId=trace, spanId=f'{index + 1:016x}', name=name, kind=kind,
+                    startTimeUnixNano=str(start + offset * 1_000_000), endTimeUnixNano=str(start + (offset + duration) * 1_000_000),
+                    attributes=attrs(metadata), status={'code': 2 if index == 3 else 1})
+        if index:
+            span['parentSpanId'] = f'{index:016x}'
+        if index == 3:
+            span['events'] = [dict(name='exception', timeUnixNano=span['endTimeUnixNano'], attributes=attrs({
+                'exception.type': 'QueryError', 'exception.message': 'Synthetic query failure', 'exception.stacktrace': 'Orders#create at orders.rb:10'}))]
+        spans.append(span)
+    payload = {'resourceSpans': [{'resource': {'attributes': attrs({'service.name': 'demo-orders'})}, 'scopeSpans': [{'spans': spans}]}]}
+    return payload
 
 
 def main():
     h = PortalHarness(sys.argv[1] if len(sys.argv) > 1 else 'bin/kiwidefender-portal')
     try:
-        start = time.time_ns() - 1_000_000_000
-        trace = 'a' * 32
-        def attrs(values):
-            return [{'key': key, 'value': {'stringValue': value}} for key, value in values.items()]
-        spans = []
-        for index, (name, kind, offset, duration, metadata) in enumerate([
-            ('browser GET', 3, 0, 100, {'kiwidefender.layer': 'frontend'}),
-            ('GET /orders', 2, 10, 80, {}),
-            ('Orders#create', 1, 20, 60, {}),
-            ('SELECT orders', 3, 50, 25, {'db.system': 'postgresql', 'db.statement': 'SELECT * FROM orders WHERE id = ?'}),
-        ]):
-            span = dict(traceId=trace, spanId=f'{index + 1:016x}', name=name, kind=kind,
-                        startTimeUnixNano=str(start + offset * 1_000_000), endTimeUnixNano=str(start + (offset + duration) * 1_000_000),
-                        attributes=attrs(metadata), status={'code': 2 if index == 3 else 1})
-            if index:
-                span['parentSpanId'] = f'{index:016x}'
-            if index == 3:
-                span['events'] = [dict(name='exception', timeUnixNano=span['endTimeUnixNano'], attributes=attrs({
-                    'exception.type': 'QueryError', 'exception.message': 'Synthetic query failure', 'exception.stacktrace': 'Orders#create at orders.rb:10'}))]
-            spans.append(span)
-        payload = {'resourceSpans': [{'resource': {'attributes': attrs({'service.name': 'test-app'})}, 'scopeSpans': [{'spans': spans}]}]}
+        payload = demo_trace()
         assert h.ingest(payload, '/v1/traces')[0] == 200
         with sync_playwright() as pw:
             browser = pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH'), headless=True)
@@ -40,8 +45,12 @@ def main():
             page.goto(h.origin)
             page.locator('#admin-token').fill(h.admin)
             page.get_by_role('button', name='Unlock console').click()
-            page.get_by_role('button', name='Observability', exact=True).click()
-            page.get_by_role('button', name='Open trace', exact=True).first.click()
+            navigate(page, 'observability')
+            page.get_by_role('button', name='Analyze SQL', exact=True).click()
+            expect(page.locator('#detail')).to_contain_text('Large result (≥10,000 rows)')
+            expect(page.locator('#detail')).to_contain_text('Reported errors')
+            expect(page.locator('#detail')).to_contain_text('12000')
+            page.get_by_role('button', name='Open latest trace', exact=True).click()
             expect(page.get_by_role('heading', name='Trace waterfall', exact=True)).to_be_visible()
             expect(page.locator('.trace-row')).to_have_count(4)
             for layer in ['Frontend', 'Backend', 'Function', 'Database']:

@@ -66,7 +66,7 @@ func TestOTLPDatabaseQueryDetails(t *testing.T) {
 	}
 	attrs.PutStr("db.query.text", strings.Repeat("<", 10000))
 	selected := otelSpanAttributes(attrs)
-	if len(selected["db.query.text"]) > 2048 || !strings.HasPrefix(selected["db.query.text"], "<") {
+	if selected["kiwidefender.db.query_truncated"] != "true" || len(selected["db.query.text"]) > 2048 || !strings.HasPrefix(selected["db.query.text"], "<") {
 		t.Fatal("query bounds or current convention precedence failed")
 	}
 }
