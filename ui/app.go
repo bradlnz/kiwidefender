@@ -97,9 +97,11 @@ func statClass(i int) string {
 }
 func (c *Root) PanelClass() string {
 	switch c.View {
+	case "overview":
+		return "screen-panels grid-two security-panels"
 	case "observability":
 		return "screen-panels grid-two observability-panels"
-	case "overview", "processes", "containers", "calls":
+	case "processes", "containers", "calls":
 		return "screen-panels grid-two"
 	}
 	return "screen-panels"
@@ -117,8 +119,16 @@ type Nav struct {
 	Admin     bool
 }
 
-var navigation = []Nav{{"overview", "Overview", false}, {"observability", "Observability", false}, {"findings", "Findings", false}, {"index", "Fleet index", false}, {"graph", "Dependency graph", false}, {"security", "Security events", false}, {"code", "Code scans", false}, {"kubernetes", "Kubernetes", false}, {"patches", "OS patches", false}, {"processes", "Local processes", false}, {"containers", "Local containers", false}, {"calls", "Local agent calls", false}, {"integrations", "Integrations", false}, {"users", "Users", true}, {"audit", "Activity log", true}}
+var navigation = []Nav{{"overview", "Overview", false}, {"security", "Threat activity", false}, {"findings", "Vulnerabilities", false}, {"graph", "Security graph", false}, {"index", "Asset inventory", false}, {"kubernetes", "Kubernetes", false}, {"code", "Code scans", false}, {"patches", "OS patches", false}, {"observability", "Observability", false}, {"processes", "Processes", false}, {"containers", "Containers", false}, {"calls", "Instrumented calls", false}, {"integrations", "Integrations", false}, {"users", "Users", true}, {"audit", "Activity log", true}}
+var navigationGroups = []struct {
+	Label string
+	Items []Nav
+}{
+	{"Environment", navigation[4:8]}, {"Runtime", navigation[8:12]}, {"Workspace", navigation[12:]},
+}
+
 var severities = []string{"ALL", "CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN", "NONE"}
+var indicatorSeverities = []string{"ALL", "HIGH", "MEDIUM", "LOW", "INFO"}
 var statuses = []string{"open", "investigating", "accepted_risk", "resolved"}
 var recordKinds = []string{"", "package", "scan", "scan.history", "scan.removed", "os.package.changed", "security.indicator", "finding", "process.observed", "process.sample", "process.disappeared", "docker.sample", "docker.event", "agent.call"}
 
@@ -155,17 +165,17 @@ func (g GaugeData) Open() {
 }
 
 type PanelData struct {
-	TraceRoots                                        []*TraceNode
-	Chart                                             *ChartData
-	Title, Description, Empty, Hint, Code, SnippetURL string
-	Lines                                             []string
-	Fields                                            [][2]string
-	Headers                                           []string
-	Rows                                              [][]Cell
-	Gauges                                            []GaugeData
-	Offset, Limit, Total                              int
-	Previous, Next                                    func()
-	Packages                                          bool
+	TraceRoots                                              []*TraceNode
+	Chart                                                   *ChartData
+	Title, Description, Empty, Hint, Code, SnippetURL, JSON string
+	Lines                                                   []string
+	Fields                                                  [][2]string
+	Headers                                                 []string
+	Rows                                                    [][]Cell
+	Gauges                                                  []GaugeData
+	Offset, Limit, Total                                    int
+	Previous, Next                                          func()
+	Packages                                                bool
 }
 
 func (p *PanelData) PaginationText() string {
@@ -188,6 +198,10 @@ func panel(title, description string, headers ...string) *PanelData {
 }
 
 type Root struct {
+	LiveThreats, ThreatFeedError bool
+	ThreatCheckedAt              time.Time
+	liveStop                     chan struct{}
+
 	KubeCluster, KubeNamespace, KubeKind, KubeQuery       string
 	KubeKinds                                             [][2]string
 	SourceFolders                                         map[string]bool
@@ -246,6 +260,7 @@ func (c *Root) Init(ctx vugu.InitCtx) {
 		}
 		c.Env.Lock()
 		defer c.Env.UnlockOnly()
+		c.CloseNavigation()
 		if c.Modal != nil {
 			args[0].Call("preventDefault")
 			c.CloseDetail()
@@ -255,6 +270,9 @@ func (c *Root) Init(ctx vugu.InitCtx) {
 	js.Global().Call("addEventListener", "keydown", c.keyCallback)
 	c.closeCallback = js.FuncOf(func(this js.Value, args []js.Value) any {
 		target := args[0].Get("target")
+		if target.Call("closest", ".nav-group").IsNull() {
+			c.CloseNavigation()
+		}
 		dialog := js.Global().Get("document").Call("getElementById", "detail")
 		if dialog.IsNull() || (dialog.Call("contains", target).Bool() && target.Call("closest", "#close-detail").IsNull()) {
 			return nil
@@ -268,11 +286,23 @@ func (c *Root) Init(ctx vugu.InitCtx) {
 	js.Global().Call("addEventListener", "click", c.closeCallback, true)
 	c.queryCallback = js.FuncOf(func(this js.Value, args []js.Value) any {
 		event := args[0]
+		data := event.Get("data")
+		if event.Get("origin").String() == js.Global().Get("location").Get("origin").String() && data.Type() == js.TypeObject && !data.IsNull() && data.Get("type").String() == "kiwi-json-close" {
+			frames := js.Global().Get("document").Call("querySelectorAll", "iframe.json-frame")
+			for i := 0; i < frames.Length(); i++ {
+				if event.Get("source").Equal(frames.Index(i).Get("contentWindow")) {
+					c.Env.Lock()
+					c.CloseDetail()
+					c.Env.UnlockRender()
+					break
+				}
+			}
+			return nil
+		}
 		frame := js.Global().Get("document").Call("querySelector", "iframe.query-frame")
 		if frame.IsNull() || event.Get("origin").String() != js.Global().Get("location").Get("origin").String() || !event.Get("source").Equal(frame.Get("contentWindow")) {
 			return nil
 		}
-		data := event.Get("data")
 		if data.Type() != js.TypeObject || data.IsNull() {
 			return nil
 		}
@@ -300,9 +330,9 @@ func (c *Root) Init(ctx vugu.InitCtx) {
 				var formatted bytes.Buffer
 				p := panel("JSON", "Query result value.")
 				if json.Indent(&formatted, []byte(raw), "", "  ") == nil {
-					p.Code = formatted.String()
+					p.JSON = formatted.String()
 				} else {
-					p.Code = raw
+					p.JSON = raw
 					p.Description = "This value is not valid JSON; showing the original text."
 				}
 				c.Modal = &ModalData{Label: "JSON data", Title: title, Panels: []*PanelData{p}}
@@ -311,9 +341,33 @@ func (c *Root) Init(ctx vugu.InitCtx) {
 		return nil
 	})
 	js.Global().Call("addEventListener", "message", c.queryCallback)
+	c.LiveThreats = true
+	c.liveStop = make(chan struct{})
+	go func() {
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-c.liveStop:
+				return
+			case <-ticker.C:
+				c.Env.Lock()
+				doc := js.Global().Get("document")
+				if c.ThreatPolling() && !doc.Get("hidden").Bool() && doc.Call("querySelector", ".filters :focus").IsNull() {
+					c.Search()
+					c.Env.UnlockRender()
+				} else {
+					c.Env.UnlockOnly()
+				}
+			}
+		}
+	}()
 	c.Bootstrap()
 }
 func (c *Root) Destroy() {
+	if c.liveStop != nil {
+		close(c.liveStop)
+	}
 	js.Global().Call("removeEventListener", "message", c.queryCallback)
 	c.queryCallback.Release()
 	js.Global().Call("removeEventListener", "hashchange", c.hashCallback)
@@ -517,24 +571,6 @@ func (c *Root) PasswordLabel() string {
 	}
 	return "Administrator token"
 }
-func (c *Root) Identity() string {
-	if c.Mode == "local" {
-		return "Local development"
-	}
-	return c.User.Text("username") + " · " + c.User.Text("role")
-}
-func (c *Root) Connection() string {
-	if c.Data == nil {
-		return "Connecting"
-	}
-	if c.Data["telemetry"] == nil {
-		return "Workspace connected"
-	}
-	if c.Fresh() {
-		return "Telemetry connected"
-	}
-	return "Telemetry idle / unavailable"
-}
 func (c *Root) Fresh() bool {
 	t := c.Data.Obj("telemetry")
 	at, e := time.Parse(time.RFC3339Nano, t.Text("last_event_at"))
@@ -563,7 +599,42 @@ func (c *Root) CloseDetail() {
 	}
 }
 
-func (c *Root) Navigate(v string) { js.Global().Get("location").Set("hash", v) }
+func (c *Root) Navigate(v string) {
+	c.CloseNavigation()
+	if c.View == v {
+		c.Load()
+		return
+	}
+	js.Global().Get("location").Set("hash", v)
+}
+func (c *Root) Theme() string {
+	return js.Global().Get("document").Get("documentElement").Get("dataset").Get("theme").String()
+}
+func (c *Root) SetTheme(theme string) { js.Global().Get("kiwiTheme").Invoke(theme) }
+// Preserve browser-owned disclosure state when asynchronous data triggers a render.
+func (c *Root) NavigationOpen(id string) bool {
+	group := js.Global().Get("document").Call("getElementById", "nav-"+id)
+	return !group.IsNull() && group.Get("open").Bool()
+}
+func (c *Root) CloseNavigation() {
+	doc := js.Global().Get("document")
+	groups := doc.Call("querySelectorAll", ".nav-group[open]")
+	for i := 0; i < groups.Length(); i++ {
+		group := groups.Index(i)
+		if group.Call("contains", doc.Get("activeElement")).Bool() {
+			group.Call("querySelector", "summary").Call("focus")
+		}
+		group.Call("removeAttribute", "open")
+	}
+}
+func (c *Root) NavGroupClass(items []Nav) string {
+	for _, item := range items {
+		if c.View == item.ID {
+			return "active"
+		}
+	}
+	return ""
+}
 func (c *Root) Route() {
 	if c.cancelLoad != nil {
 		c.cancelLoad()
@@ -579,6 +650,8 @@ func (c *Root) Route() {
 	c.Page = 0
 	c.ResourcePage = 0
 	c.Query = ""
+	c.Severity = "ALL"
+	c.Appliance = ""
 	c.Result = nil
 	c.SearchBusy = false
 	c.ScreenError = ""
@@ -710,6 +783,12 @@ func (c *Root) Search() {
 		}
 	case "security":
 		p.Set("kind", "security.indicator")
+		if c.Severity != "ALL" {
+			p.Set("severity", c.Severity)
+		}
+		if c.Appliance != "" {
+			p.Set("appliance", c.Appliance)
+		}
 	case "patches":
 		p = url.Values{"kind": {"os.package.changed"}, "limit": {"25"}}
 	default:
@@ -728,11 +807,20 @@ func (c *Root) Search() {
 			return
 		}
 		c.SearchBusy = false
+		if c.View == "security" {
+			c.ThreatFeedError = e != nil
+			if e == nil {
+				c.ThreatCheckedAt = time.Now()
+			}
+		}
 		if e != nil {
 			c.ScreenError = e.Error()
 			return
 		}
 		c.Result = object(v)
+		if c.View == "security" {
+			c.ScreenError = ""
+		}
 		c.Rebuild()
 	})
 }
@@ -803,7 +891,7 @@ func (c *Root) Rebuild() {
 	case "patches", "code", "kubernetes":
 		c.inventory()
 	case "graph":
-		c.Title = "Dependency graph"
+		c.Title = "Security graph"
 		c.Description = "Follow scanner evidence from appliances and projects to dependencies and findings."
 	case "integrations":
 		c.integrations()

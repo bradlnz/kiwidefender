@@ -1,0 +1,22 @@
+<div class="overview-workspace">
+  <section class="card severity-distribution" aria-label="Vulnerability severity distribution">
+    <div class="card-heading"><div><p class="eyebrow">RISK POSTURE</p><h2>Open vulnerabilities by severity</h2><p>Scanner-assigned severity across indexed artifacts</p></div><button @click='c.App.Navigate("findings")'>View vulnerabilities →</button></div>
+    <div class="severity-meters"><div vg-for='_, severity := range []string{"CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN", "NONE"}' :class='"severity-meter " + strings.ToLower(severity)'><main:Gauge :Data="c.Risk(severity)"></main:Gauge></div></div>
+  </section>
+  <section class="card investigation-shortcuts" aria-label="Investigation shortcuts">
+    <div class="card-heading"><div><p class="eyebrow">INVESTIGATE</p><h2>Follow the evidence</h2></div></div>
+    <button @click='c.App.Navigate("security")'><main:Icon Name="security"></main:Icon><span><strong>Threat activity</strong><small>Review indicators and severity</small></span><span aria-hidden="true">→</span></button>
+    <button @click='c.App.Navigate("graph")'><main:Icon Name="graph"></main:Icon><span><strong>Security graph</strong><small>Explore scanner-backed relationships</small></span><span aria-hidden="true">→</span></button>
+    <button @click='c.App.Navigate("index")'><main:Icon Name="index"></main:Icon><span><strong>Asset inventory</strong><small>Inspect appliances and retained records</small></span><span aria-hidden="true">→</span></button>
+  </section>
+</div>
+<script type="application/x-go">
+import "strings"
+
+type Overview struct { App *Root }
+func(c *Overview) Risk(severity string) GaugeData {
+  summary := c.App.Data.Obj("summary")
+  n := summary.Number(severity)
+  return GaugeData{Label: severity, Text: fmt.Sprintf("%.0f", n), Value: n, Max: max(1, summary.Number("open"))}
+}
+</script>

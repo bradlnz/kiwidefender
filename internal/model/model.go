@@ -81,6 +81,7 @@ type Call struct {
 
 type RecordedCall struct {
 	Call
+	Request          *RequestEvidence  `json:"request,omitempty"`
 	OTelAttributes   map[string]string `json:"otel_attributes,omitempty"`
 	CallKey          string            `json:"call_key"`
 	DurationNS       int64             `json:"duration_ns"`

@@ -19,13 +19,14 @@ const retention = 7 * 24 * time.Hour
 const maxTelemetryBytes = 32 << 20
 
 type Document struct {
-	ID          string            `json:"id"`
-	Kind        string            `json:"kind"`
-	ApplianceID string            `json:"appliance_id"`
-	Tags        map[string]string `json:"tags,omitempty"`
-	ObservedAt  time.Time         `json:"observed_at"`
-	ReceivedAt  time.Time         `json:"received_at"`
-	Data        json.RawMessage   `json:"data"`
+	Assessment  *SeverityAssessment `json:"assessment,omitempty"`
+	ID          string              `json:"id"`
+	Kind        string              `json:"kind"`
+	ApplianceID string              `json:"appliance_id"`
+	Tags        map[string]string   `json:"tags,omitempty"`
+	ObservedAt  time.Time           `json:"observed_at"`
+	ReceivedAt  time.Time           `json:"received_at"`
+	Data        json.RawMessage     `json:"data"`
 }
 type Appliance struct {
 	ID        string            `json:"id"`
@@ -89,6 +90,11 @@ func (x *SearchIndex) add(d Document) {
 		_ = json.Unmarshal(d.Data, &f)
 		fields = append(fields, "severity:"+f.Severity, "status:"+f.Status)
 	}
+	if d.Kind == "security.indicator" {
+		var indicator struct{ Severity string }
+		_ = json.Unmarshal(d.Data, &indicator)
+		fields = append(fields, "severity:"+indicator.Severity)
+	}
 	for _, f := range fields {
 		if x.postings[f] == nil {
 			x.postings[f] = map[string]bool{}
@@ -110,7 +116,7 @@ func buildIndex(snapshot state, kind string) *SearchIndex {
 		summary.Findings = nil
 		b, _ := json.Marshal(summary)
 		if kind == "" || kind == "scan" {
-			x.add(Document{scan.ID, "scan", scan.ApplianceID, scan.Tags, scan.ScannedAt, scan.ReceivedAt, b})
+			x.add(Document{nil, scan.ID, "scan", scan.ApplianceID, scan.Tags, scan.ScannedAt, scan.ReceivedAt, b})
 		}
 		if kind == "" || kind == "package" {
 			for _, p := range scan.Inventory {
@@ -118,7 +124,7 @@ func buildIndex(snapshot state, kind string) *SearchIndex {
 					Artifact string `json:"artifact"`
 					Package  any    `json:"package"`
 				}{scan.Artifact, p})
-				x.add(Document{hashID(scan.ID, p.Manager, p.Name, p.Version, p.Architecture, p.Target), "package", scan.ApplianceID, scan.Tags, scan.ScannedAt, scan.ReceivedAt, b})
+				x.add(Document{nil, hashID(scan.ID, p.Manager, p.Name, p.Version, p.Architecture, p.Target), "package", scan.ApplianceID, scan.Tags, scan.ScannedAt, scan.ReceivedAt, b})
 			}
 		}
 		if kind == "" || kind == "finding" {
@@ -128,7 +134,7 @@ func buildIndex(snapshot state, kind string) *SearchIndex {
 				}
 				f.Snippet = nil // Source context belongs to the on-demand detail endpoint.
 				b, _ := json.Marshal(f)
-				x.add(Document{f.ID, "finding", scan.ApplianceID, scan.Tags, scan.ScannedAt, scan.ReceivedAt, b})
+				x.add(Document{nil, f.ID, "finding", scan.ApplianceID, scan.Tags, scan.ScannedAt, scan.ReceivedAt, b})
 			}
 		}
 	}

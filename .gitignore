@@ -44,3 +44,7 @@ ui/*_gen.go
 /internal/portal/web/query/chunk-*.js
 /internal/portal/web/query/*-????????.js
 /internal/portal/web/query/*-????????.css
+
+/internal/portal/web/query/json.js
+/internal/portal/web/query/json.css
+/internal/portal/web/query/json.worker.js

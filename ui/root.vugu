@@ -13,11 +13,17 @@
     </form>
   </section>
   <div id="app" :hidden="!c.Signed">
-    <aside class="sidebar"><a class="brand" href="#overview"><img src="/logo.webp" width="48" height="48" alt=""/><span>KiwiDefender<small>SECURITY CONSOLE</small></span></a><div class="workspace"><span class="dot"></span><span>Fleet workspace<small>Tagged appliance data</small></span></div><p class="nav-label">WORKSPACE</p>
-      <nav aria-label="Main navigation"><button vg-for="_, nav := range navigation" :data-view="nav.ID" :hidden="nav.Admin &amp;&amp; !c.Admin()" :class="c.NavClass(nav.ID)" :aria-current="c.NavCurrent(nav.ID)" @click="c.Navigate(nav.ID)"><main:Icon :Name="nav.ID"></main:Icon><span vg-content="nav.Label"></span></button></nav>
-      <div class="sidebar-foot"><p>Appliance visibility.</p><small>Search inventory and runtime evidence.<br/>AI assistance is optional.</small></div>
-    </aside>
-    <div class="main-shell"><header class="topbar"><div><span class="crumb">Workspace</span><span class="slash">/</span><strong id="breadcrumb" vg-content="c.ViewName()"></strong></div><div class="top-actions"><span id="identity" class="small" vg-content="c.Identity()"></span><span id="connection" class="connection" vg-content="c.Connection()"></span><button id="refresh" class="quiet" :disabled="c.Loading" @click="c.Load()">Refresh</button><button id="logout" class="quiet" :hidden='c.Mode == "local"' @click="c.Logout()">Sign out</button></div></header>
+    <header class="workspace-header">
+      <div class="workspace-brand"><a class="brand" href="#overview" aria-label="KiwiDefender overview"><img src="/logo.webp" width="40" height="40" alt=""/></a></div>
+      <nav class="main-navigation" aria-label="Main navigation">
+        <button vg-for="_, nav := range navigation[:4]" :data-view="nav.ID" :class="c.NavClass(nav.ID)" :aria-current="c.NavCurrent(nav.ID)" @click="c.Navigate(nav.ID)"><main:Icon :Name="nav.ID"></main:Icon><span vg-content="nav.Label"></span></button>
+        <details vg-for="_, group := range navigationGroups" :id='"nav-" + group.Items[0].ID' :open="c.NavigationOpen(group.Items[0].ID)" class="nav-group" name="workspace-navigation">
+          <summary :class="c.NavGroupClass(group.Items)" vg-content="group.Label"></summary>
+          <div class="nav-dropdown"><button vg-for="_, nav := range group.Items" :hidden="nav.Admin &amp;&amp; !c.Admin()" :data-view="nav.ID" :class="c.NavClass(nav.ID)" :aria-current="c.NavCurrent(nav.ID)" @click="c.Navigate(nav.ID)"><main:Icon :Name="nav.ID"></main:Icon><span vg-content="nav.Label"></span></button></div>
+        </details>
+      </nav>
+    </header>
+    <div class="main-shell"><header class="topbar"><div><span class="crumb">Workspace</span><span class="slash">/</span><strong id="breadcrumb" vg-content="c.ViewName()"></strong></div><div class="top-actions"><label class="theme-control" for="theme">Theme<select id="theme" aria-label="Color theme" .value="c.Theme()" @change='c.SetTheme(event.PropString("target", "value"))'><option value="light">Light</option><option value="dark">Dark</option></select></label><button id="logout" class="quiet" :hidden='c.Mode == "local"' @click="c.Logout()">Sign out</button></div></header>
       <main id="content" tabindex="-1" :aria-busy="fmt.Sprint(c.Loading)">
         <main:Skeleton vg-if="c.Signed &amp;&amp; c.Data == nil &amp;&amp; c.Loading" Label="Loading workspace…"></main:Skeleton>
         <div vg-if="c.Data != nil" class="page-heading"><div><h1 vg-content="c.Title"></h1><p vg-content="c.Description"></p></div></div>
@@ -25,11 +31,18 @@
         <div vg-if="c.Data == nil &amp;&amp; !c.Loading &amp;&amp; c.Signed"><button @click="c.Load()">Try again</button></div>
         <div vg-if="len(c.Stats) > 0" class="stats"><div vg-for="i, stat := range c.Stats" :class="statClass(i)"><div class="stat-title" vg-content="stat[0]"></div><div class="stat-number" vg-content="stat[1]"></div><div class="stat-note" vg-content="stat[2]"></div></div></div>
         <div vg-for="_, note := range c.Notices" class="notice" vg-content="note"></div>
+        <section vg-if='c.Data != nil &amp;&amp; c.View == "security"' class="card live-threats" aria-label="Live threat detector">
+          <div class="card-heading"><div><p class="eyebrow">LIVE THREAT DETECTOR</p><h2>Incoming risk alerts</h2><p role="status" vg-content="c.ThreatStatus()"></p></div><button type="button" :aria-pressed="fmt.Sprint(c.LiveThreats)" @click="c.ToggleThreatFeed()" vg-content="labelBool(c.LiveThreats, `Pause live feed`, `Resume live feed`)"></button></div>
+          <p class="small" vg-content="c.ThreatLastCheck()"></p><p class="small">Shows received evidence, including the active filters. Updates pause while inspecting an alert, typing a filter, viewing older results, or when this tab is hidden. Collection gaps can hide threats.</p>
+        </section>
+        <main:Overview vg-if='c.Data != nil &amp;&amp; c.View == "overview"' :App="c"></main:Overview>
         <div vg-if='c.Data != nil &amp;&amp; c.View == "index"' class="filters" role="group" aria-label="Fleet index view"><button :aria-pressed="fmt.Sprint(!c.Advanced)" @click="c.Advanced = false; c.Rebuild()">Standard</button><button :aria-pressed="fmt.Sprint(c.Advanced)" @click="c.Advanced = true; c.Rebuild()">Advanced</button></div>
         <iframe vg-if='c.Signed &amp;&amp; c.Data != nil &amp;&amp; c.View == "index" &amp;&amp; c.Advanced' class="query-frame" title="Advanced fleet SQL query" vg-js-create='if value.Get("kiwiQueryLoaded").IsUndefined() { value.Set("kiwiQueryLoaded", true); value.Get("contentWindow").Get("location").Call("replace", "/query/") }'></iframe>
         <form vg-if='c.Data != nil &amp;&amp; (c.View == "findings" || (c.View == "index" &amp;&amp; !c.Advanced) || c.View == "security")' class="filters" @submit="event.PreventDefault(); c.Page = 0; c.Search()">
           <input type="search" :aria-label="c.SearchLabel()" placeholder="Search complete words or key=value" .value="c.Query" @input="c.SearchInput(event)"/>
           <select vg-if='c.View == "findings"' aria-label="Severity" .value="c.Severity" @change='c.Severity = event.PropString("target", "value"); c.Page = 0; c.Search()'><option vg-for="_, value := range severities" :value="value" vg-content="value"></option></select>
+          <select vg-if='c.View == "security"' aria-label="Indicator severity" .value="c.Severity" @change='c.Severity = event.PropString("target", "value"); c.Page = 0; c.Search()'><option vg-for="_, value := range indicatorSeverities" :value="value" vg-content="value"></option></select>
+          <select vg-if='c.View == "security"' aria-label="Affected appliance" .value="c.Appliance" @change='c.Appliance = event.PropString("target", "value"); c.Page = 0; c.Search()'><option value="">All appliances</option><option vg-for='_, node := range c.Data.List("appliances")' :value='node.Text("id")' vg-content='node.Text("id")'></option></select>
           <select vg-if='c.View == "findings"' aria-label="Status" .value="c.Status" @change='c.Status = event.PropString("target", "value"); c.Page = 0; c.Search()'><option value="ALL">All statuses</option><option vg-for="_, value := range statuses" :value="value" vg-content="value"></option></select>
           <select vg-if='c.View == "index"' aria-label="Record type" .value="c.RecordKind" @change='c.RecordKind = event.PropString("target", "value")'><option vg-for="_, value := range recordKinds" :value="value" :selected="value == c.RecordKind" vg-content="kindLabel(value)"></option></select>
           <select vg-if='c.View == "index"' aria-label="Appliance" .value="c.Appliance" @change='c.Appliance = event.PropString("target", "value")'><option value="">All appliances</option><option vg-for='_, node := range c.Data.List("appliances")' :value='node.Text("id")' vg-content='node.Text("id")'></option></select>
@@ -46,7 +59,7 @@
         <main:Skeleton vg-if='c.SearchBusy &amp;&amp; c.Result == nil &amp;&amp; !(c.View == "index" &amp;&amp; c.Advanced)' :Label="c.SearchLoadingLabel()"></main:Skeleton>
         <main:Cluster vg-if='c.View == "kubernetes" &amp;&amp; c.Data != nil' :App="c"></main:Cluster>
         <div vg-if='c.View != "kubernetes"' :class="c.PanelClass()" :hidden='c.View == "index" &amp;&amp; c.Advanced'><main:Panel vg-for="_, panel := range c.Panels" :Data="panel"></main:Panel></div>
-      </main><footer>KiwiDefender<span>Scanner evidence ≠ confirmed exploitability</span></footer>
+      </main><footer><span>Scanner evidence ≠ confirmed exploitability</span></footer>
     </div>
   </div>
   <div id="toast" role="status" :hidden='c.Toast == ""' vg-content="c.Toast"></div>

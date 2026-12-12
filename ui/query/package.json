@@ -1,7 +1,7 @@
 {
   "private": true,
   "scripts": {
-    "build": "esbuild query.js snippet.js --splitting --bundle --format=esm --minify --outdir=../../internal/portal/web/query --loader:.ttf=file && esbuild node_modules/monaco-editor/esm/vs/editor/editor.worker.js --bundle --format=esm --minify --outfile=../../internal/portal/web/query/editor.worker.js"
+    "build": "esbuild query.js snippet.js json.js --splitting --bundle --format=esm --minify --outdir=../../internal/portal/web/query --loader:.ttf=file && esbuild node_modules/monaco-editor/esm/vs/editor/editor.worker.js --bundle --format=esm --minify --outfile=../../internal/portal/web/query/editor.worker.js && esbuild node_modules/monaco-editor/esm/vs/languages/features/json/json.worker.js --bundle --format=esm --minify --outfile=../../internal/portal/web/query/json.worker.js"
   },
   "dependencies": {
     "monaco-editor": "0.56.0"

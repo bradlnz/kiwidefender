@@ -15,6 +15,20 @@ import tempfile
 import time
 
 
+def navigate(page, view, reload=False):
+    target = page.locator(f"[data-view={view}]")
+    if not reload and target.get_attribute("aria-current") == "page":
+        return
+    group = target.locator("xpath=ancestor::details")
+    if group.count() and group.get_attribute("open") is None:
+        group.locator("summary").click()
+    target.click()
+
+
+def refresh(page):
+    navigate(page, page.locator('[data-view][aria-current="page"]').get_attribute('data-view'), reload=True)
+
+
 class PortalHarness:
     def __init__(self, binary, tls=False):
         self.temp = tempfile.TemporaryDirectory(prefix="kdf-portal-")

@@ -9,19 +9,25 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/bradlnz/kiwidefender/internal/model"
 )
 
 type Indicator struct {
-	Source        string `json:"source"`
-	Category      string `json:"category"`
-	Severity      string `json:"severity"`
-	SourceIP      string `json:"source_ip,omitempty"`
-	Account       string `json:"account,omitempty"`
-	Method        string `json:"method,omitempty"`
-	Status        int    `json:"status,omitempty"`
-	Rule          string `json:"rule"`
-	Count         int    `json:"count,omitempty"`
-	WindowSeconds int    `json:"window_seconds,omitempty"`
+	Request       *model.RequestEvidence `json:"request,omitempty"`
+	RiskCategory  string                 `json:"risk_category,omitempty"`
+	OWASP         string                 `json:"owasp,omitempty"`
+	Outcome       string                 `json:"outcome,omitempty"`
+	Source        string                 `json:"source"`
+	Category      string                 `json:"category"`
+	Severity      string                 `json:"severity"`
+	SourceIP      string                 `json:"source_ip,omitempty"`
+	Account       string                 `json:"account,omitempty"`
+	Method        string                 `json:"method,omitempty"`
+	Status        int                    `json:"status,omitempty"`
+	Rule          string                 `json:"rule"`
+	Count         int                    `json:"count,omitempty"`
+	WindowSeconds int                    `json:"window_seconds,omitempty"`
 }
 
 var login = regexp.MustCompile(`^(Failed password|Failed publickey|Accepted password|Accepted publickey) for (?:invalid user )?([^ ]+) from ([^ ]+) port `)
@@ -173,7 +179,7 @@ func (d *Detector) Observe(at time.Time, in Indicator) []Indicator {
 		return out
 	}
 	switch in.Category {
-	case "http.request_blocked", "login.failed", "http.auth_failed":
+	case "http.inspection_rejected", "http.request_blocked", "login.failed", "http.auth_failed":
 		if len(d.Failures) >= 4096 && len(d.Failures[key]) == 0 {
 			return out
 		}
@@ -207,11 +213,14 @@ func (d *Detector) Observe(at time.Time, in Indicator) []Indicator {
 }
 
 func Valid(x Indicator) bool {
+	if !validRisk(x) {
+		return false
+	}
 	if x.Source != "os.auth" && x.Source != "kubernetes.ingress" && x.Source != "application.http" {
 		return false
 	}
 	switch x.Category {
-	case "http.request_blocked", "login.failed", "login.accepted", "login.invalid_user", "privilege.denied", "privilege.command", "http.probe", "http.auth_failed", "http.server_error", "authentication.burst", "login.success_after_failures":
+	case "http.inspection_rejected", "http.request_blocked", "login.failed", "login.accepted", "login.invalid_user", "privilege.denied", "privilege.command", "http.probe", "http.auth_failed", "http.server_error", "authentication.burst", "login.success_after_failures":
 	default:
 		return false
 	}

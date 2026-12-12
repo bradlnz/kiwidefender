@@ -5,6 +5,7 @@
     <main:Chart vg-if="c.Data.Chart != nil" :Data="c.Data.Chart"></main:Chart>
     <p vg-for="_, line := range c.Data.Lines" vg-content="line"></p>
     <iframe vg-if='c.Data.SnippetURL != ""' :src="c.Data.SnippetURL" title="Code snippet editor" class="snippet-frame"></iframe>
+    <main:JsonView vg-if='c.Data.JSON != ""' :Text="c.Data.JSON"></main:JsonView>
     <pre vg-if='c.Data.Code != ""' class="evidence" vg-content="c.Data.Code"></pre>
     <div vg-if='c.Data.Empty != ""' class="empty"><h3 vg-content="c.Data.Empty"></h3><p vg-content="c.Data.Hint"></p></div>
     <div vg-if="len(c.Data.Fields) > 0" class="detail-list"><div vg-for="_, field := range c.Data.Fields" class="detail-row"><span vg-content="field[0]"></span><strong vg-content="field[1]"></strong></div></div>

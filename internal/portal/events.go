@@ -220,6 +220,7 @@ func (e *Events) apply(line []byte) {
 		if json.Unmarshal(envelope.Data, &p) != nil {
 			return
 		}
+		p.Request = model.SanitizeRequest(p.Request)
 		e.state.Calls = append(e.state.Calls, p)
 		if len(e.state.Calls) > 1000 {
 			copy(e.state.Calls, e.state.Calls[len(e.state.Calls)-1000:])

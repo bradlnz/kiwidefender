@@ -103,7 +103,7 @@ def main():
             "arch": arch,
             "binary_sha256": digest,
             "provenance": "unsigned build metadata",
-            "third_party_go_modules": {"collector": [], "scanner": ["github.com/pandatix/go-cvss", "golang.org/x/mod"], "portal_ui": ["github.com/vugu/vugu", "github.com/vugu/vjson", "github.com/vugu/xxhash"]},
+            "third_party_go_modules": {"collector": ["github.com/pandatix/go-cvss", "golang.org/x/mod"], "scanner": ["github.com/pandatix/go-cvss", "golang.org/x/mod"], "portal_ui": ["github.com/vugu/vugu", "github.com/vugu/vjson", "github.com/vugu/xxhash"]},
         }
         files = {
             "LICENSE": ((ROOT / "LICENSE").read_bytes(), 0o644),

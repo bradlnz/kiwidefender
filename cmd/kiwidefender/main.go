@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -30,31 +31,50 @@ var commit = "unknown"
 var buildDate = "unknown"
 
 func main() {
-	if err := run(); err != nil {
-		slog.Error("kiwidefender stopped", "error", err)
-		os.Exit(1)
+	if err := runCLI(os.Args[1:], os.Stdout, os.Stderr); err != nil {
+		fmt.Fprintln(os.Stderr, "kiwidefender:", err)
+		code := 1
+		var usage *usageError
+		if errors.As(err, &usage) {
+			code = 2
+		}
+		os.Exit(code)
 	}
 }
-func run() error {
-	procRoot := flag.String("proc", "/proc", "Linux host procfs path")
-	dataDir := flag.String("data-dir", "./data", "private 0700 rolling-log directory")
-	listen := flag.String("listen", "127.0.0.1:4319", "loopback HTTP address; empty disables TCP")
-	unixPath := flag.String("ingest-socket", "", "optional Unix HTTP socket (0660); parent must already exist")
-	tokenFile := flag.String("token-file", "", "private file containing a random >=32-character token; otherwise KIWIDEFENDER_TOKEN")
-	dockerSocket := flag.String("docker-socket", "/var/run/docker.sock", "Docker Unix socket; empty disables Docker")
-	interval := flag.Duration("interval", 2*time.Second, "process sampling interval")
-	dockerInterval := flag.Duration("docker-interval", 10*time.Second, "container stats interval")
-	queueSize := flag.Int("queue-size", 4096, "bounded event queue capacity")
-	maxBytes := flag.Int64("rotate-bytes", 32*1024*1024, "maximum bytes per rolling log")
-	files := flag.Int("rotate-files", 5, "total rolling files retained, including active log")
-	maxConnections := flag.Int("max-connections", 128, "shared inbound connection limit")
-	ingestRate := flag.Int("ingest-rate", 1000, "maximum sustained agent calls per second")
-	ingestBurst := flag.Int("ingest-burst", 2000, "agent call burst allowance")
-	minFree := flag.Uint64("min-free-bytes", 64*1024*1024, "stop writing below this free-space reserve")
-	showVersion := flag.Bool("version", false, "print version")
-	flag.Parse()
+func runCollector(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("kiwidefender collect", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() {
+		fmt.Fprintln(fs.Output(), "Usage: kiwidefender collect [flags]\n\nCollect Linux process and optional Docker telemetry. Requires a token.\nExisting kiwidefender --flags invocations are also supported.")
+		fs.PrintDefaults()
+	}
+	procRoot := fs.String("proc", "/proc", "Linux host procfs path")
+	dataDir := fs.String("data-dir", "./data", "private 0700 rolling-log directory")
+	listen := fs.String("listen", "127.0.0.1:4319", "loopback HTTP address; empty disables TCP")
+	unixPath := fs.String("ingest-socket", "", "optional Unix HTTP socket (0660); parent must already exist")
+	tokenFile := fs.String("token-file", "", "private file containing a random >=32-character token; otherwise KIWIDEFENDER_TOKEN")
+	dockerSocket := fs.String("docker-socket", "/var/run/docker.sock", "Docker Unix socket; empty disables Docker")
+	interval := fs.Duration("interval", 2*time.Second, "process sampling interval")
+	dockerInterval := fs.Duration("docker-interval", 10*time.Second, "container stats interval")
+	queueSize := fs.Int("queue-size", 4096, "bounded event queue capacity")
+	maxBytes := fs.Int64("rotate-bytes", 32*1024*1024, "maximum bytes per rolling log")
+	files := fs.Int("rotate-files", 5, "total rolling files retained, including active log")
+	maxConnections := fs.Int("max-connections", 128, "shared inbound connection limit")
+	ingestRate := fs.Int("ingest-rate", 1000, "maximum sustained agent calls per second")
+	ingestBurst := fs.Int("ingest-burst", 2000, "agent call burst allowance")
+	minFree := fs.Uint64("min-free-bytes", 64*1024*1024, "stop writing below this free-space reserve")
+	showVersion := fs.Bool("version", false, "print version")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return &usageError{err}
+	}
+	if fs.NArg() != 0 {
+		return &usageError{errors.New("collect accepts flags only; see 'kiwidefender help collect'")}
+	}
 	if *showVersion {
-		fmt.Printf("kiwidefender %s commit=%s built=%s go=%s\n", version, commit, buildDate, runtime.Version())
+		printVersion(stdout)
 		return nil
 	}
 	if runtime.GOOS != "linux" {

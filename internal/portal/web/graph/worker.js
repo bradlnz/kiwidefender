@@ -1,3 +1,4 @@
+let dark=false;
 let canvas, ctx, width=800, height=520, dpr=1, graph, nodes=new Map(), incoming=new Map(), outgoing=new Map();
 let scope='fleet', query='', page=0, visible=[], links=[], selected='fleet', scale=1, panX=0, panY=0, drag, controller;
 const colors={fleet:'#237b59',appliance:'#2871a8',artifact:'#7256a8',dependency:'#338774',source:'#8b6a39',finding:'#b54748',search:'#687181'};
@@ -57,11 +58,11 @@ function draw(){
   }
   for(const node of visible){
     const color=severity[node.severity]||colors[node.kind]||'#687181';
-    ctx.fillStyle=node.id===selected?'#edf7f0':'#fff';ctx.strokeStyle=node.id===selected?'#237b59':'#dce3df';ctx.lineWidth=node.id===selected?2:1;
+    ctx.fillStyle=node.id===selected?(dark?'#15352b':'#edf7f0'):(dark?'#141414':'#fff');ctx.strokeStyle=node.id===selected?'#237b59':(dark?'#414141':'#dce3df');ctx.lineWidth=node.id===selected?2:1;
     ctx.beginPath();ctx.roundRect(node.x,node.y,194,64,9);ctx.fill();ctx.stroke();
     ctx.fillStyle=color;ctx.beginPath();ctx.arc(node.x+16,node.y+19,4,0,Math.PI*2);ctx.fill();
-    ctx.font='10px system-ui';ctx.fillText(node.kind.toUpperCase()+(node.severity?' · '+node.severity:''),node.x+27,node.y+23);
-    ctx.fillStyle='#202532';ctx.font='12px system-ui';let label=node.label;
+    if(dark)ctx.fillStyle='#d2d2d2';ctx.font='10px system-ui';ctx.fillText(node.kind.toUpperCase()+(node.severity?' · '+node.severity:''),node.x+27,node.y+23);
+    ctx.fillStyle=dark?'#f5f5f5':'#202532';ctx.font='12px system-ui';let label=node.label;
     while(label.length>1&&ctx.measureText(label).width>170)label=label.slice(0,-2)+'…';
     ctx.fillText(label,node.x+12,node.y+45);
   }
@@ -71,6 +72,7 @@ onmessage=({data:m})=>{
   switch(m.type){
     case 'init':canvas=m.canvas;ctx=canvas?.getContext('2d');load();break;
     case 'load':load();break;
+    case 'theme':dark=m.dark===true;draw();break;
     case 'resize':width=m.width||800;height=m.height||520;dpr=Math.min(m.dpr||1,2);if(canvas){canvas.width=width*dpr;canvas.height=height*dpr;}fit();break;
     case 'explore':if(nodes.has(m.id)){scope=m.id;query='';page=0;build();}break;
     case 'select':choose(m.id);break;

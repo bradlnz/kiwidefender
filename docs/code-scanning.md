@@ -1,5 +1,31 @@
 # Folder code analysis
 
+## Scan from the terminal
+
+```sh
+go build -o bin/kiwidefender ./cmd/kiwidefender
+./bin/kiwidefender scan .
+./bin/kiwidefender scan ./app --code-only
+./bin/kiwidefender scan ./app --json > report.json
+./bin/kiwidefender help scan
+```
+
+The default scan combines source checks and dependency advisories, prints findings
+with file locations and fixed versions where available, and exits after one scan.
+Omit the folder to scan the current directory. `--code-only` skips dependency
+inventory and network advisory queries. Install the analyzers below for your source
+languages. No portal, CouchDB, account or ingestion token is needed.
+
+`--json` writes one native `kiwidefender.scan/v1` report to stdout; progress and
+errors go to stderr. Exit 0 means a report was produced, even with findings or
+explicit partial/unavailable coverage; exit 1 means a scan error or missing required
+source analyzer, and exit 2 means invalid command usage. A diagnostic report may
+still be emitted before exit 1. Check coverage and findings as well as the exit
+status in automation; exit 0 does not mean the folder is secure.
+
+The existing `kiwidefender-scan` JSON worker and appliance interfaces below remain
+available with their original behavior.
+
 ## Source files and issues
 
 KiwiDefender analyzes the code in a selected folder, including nested and

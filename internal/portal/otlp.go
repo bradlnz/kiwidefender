@@ -192,6 +192,7 @@ func decodeTraces(b []byte, media string, now time.Time) ([]model.Event, int64, 
 				key := hashID("otel", call.TraceID, call.SpanID)
 				recorded := model.RecordedCall{Call: call, CallKey: key, DurationNS: call.EndedAt.Sub(call.StartedAt).Nanoseconds(), Correlation: "OpenTelemetry resource metadata; not process attestation"}
 				recorded.OTelAttributes = otelSpanAttributes(span.Attributes())
+				recorded.Request = otelRequest(span.Attributes())
 				events = append(events, model.Event{SchemaVersion: 1, ID: key, ObservedAt: call.EndedAt, Kind: "agent.call", Data: recorded})
 				if call.SpanKind == "server" {
 					attrs := recorded.OTelAttributes
@@ -199,7 +200,7 @@ func decodeTraces(b []byte, media string, now time.Time) ([]model.Event, int64, 
 					if status == 0 {
 						status, _ = strconv.Atoi(attrs["http.status_code"])
 					}
-					indicator := detection.Indicator{Source: "application.http", Severity: "LOW", Status: status, Method: attrs["http.request.method"]}
+					indicator := detection.Indicator{Source: "application.http", Severity: "LOW", Status: status, Method: attrs["http.request.method"], Request: recorded.Request}
 					if indicator.Method == "" {
 						indicator.Method = attrs["http.method"]
 					}

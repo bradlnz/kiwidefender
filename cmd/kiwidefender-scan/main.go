@@ -433,16 +433,9 @@ func scanRepositories(ctx context.Context, paths []string, emit func(scanner.Rep
 	defer client.CloseIdleConnections()
 	var failures []error
 	for _, path := range paths {
-		packages, audits, warnings, code, err := scanner.Repository(ctx, path)
+		report, err := scanner.RepositoryReport(ctx, client, path, version)
 		if err != nil {
 			failures = append(failures, fmt.Errorf("repository %s: %w", path, err))
-			continue
-		}
-		report := scanner.Assess(ctx, client, path, "repository", "", version, packages, warnings)
-		report.Findings = append(report.Findings, audits...)
-		report.Code = code
-		if len(report.Findings) > 5000 {
-			failures = append(failures, errors.New("repository findings exceed ingestion limit"))
 			continue
 		}
 		if err := emit(report); err != nil {

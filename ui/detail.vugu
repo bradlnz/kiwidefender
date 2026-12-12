@@ -7,6 +7,10 @@
     <h1 vg-content="c.Content().Title"></h1><p vg-content="c.Content().Description"></p>
     <div class="runtime-gauges"><main:Gauge vg-for="_, gauge := range c.Content().Gauges" :Data="gauge"></main:Gauge></div>
     <main:Skeleton vg-if="c.Content().Loading" Label="Loading details…"></main:Skeleton>
+    <div vg-if="c.Content().RequestTabs" class="request-tabs" role="tablist" aria-label="Request details">
+      <button vg-for="_, tab := range requestTabs" type="button" role="tab" :id='"request-tab-" + tab[0]' :aria-controls='"request-panel-" + tab[0]' :aria-selected="fmt.Sprint(c.Content().RequestTab == tab[0])" :tabindex="c.Content().RequestTabIndex(tab[0])" @click="c.Content().RequestTab = tab[0]" @keydown="c.RequestTabKey(event)" vg-content="tab[1]"></button>
+    </div>
+    <section vg-if='!c.Content().RequestTabs || c.Content().RequestTab == "overview"' id="request-panel-overview" :role='labelBool(c.Content().RequestTabs, "tabpanel", "region")' :aria-label='labelBool(c.Content().RequestTabs, "Overview", "Record details")'>
     <div class="detail-list"><div vg-for="_, field := range c.Content().Fields" class="detail-row"><span vg-content="field[0]"></span><strong vg-content="field[1]"></strong></div></div>
     <a vg-if='c.Content().URL != ""' :href="c.Content().URL" target="_blank" rel="noopener noreferrer">Open source advisory ↗</a>
     <main:Panel vg-if="!c.Content().Analysis" vg-for="_, panel := range c.Content().Panels" :Data="panel"></main:Panel>
@@ -14,11 +18,21 @@
       <div class="inline-actions"><label for="exception-status">Issue status</label><select id="exception-status" .value="c.Content().Status" @change='c.Content().Status = event.PropString("target", "value")'><option value="open">open</option><option value="resolved">resolved</option><option value="ignored">ignored</option></select><button class="primary" :disabled="c.Content().Busy" @click="c.App.SaveExceptionStatus()">Save issue status</button></div>
       <p class="small">Resolved issues reopen when an occurrence is reported with a timestamp after resolution. Ignored issues stay ignored.</p>
     </div>
+    <section vg-if="c.Content().Indicator != nil">
+      <p class="notice" vg-content="c.Content().Explanation"></p>
+      <h2>Severity assessment</h2><p class="small">Advisory investigation priority. Original detector severity is preserved.</p>
+      <div vg-if='c.App.Operate() &amp;&amp; c.App.Data.Obj("integrations").Bool("jev_enabled")'>
+        <p class="small">Only this detector metadata is sent to the configured assessment service. Addresses, accounts and raw logs are excluded.</p><main:JsonView :Text="c.Content().Evidence"></main:JsonView>
+        <label class="check"><input type="checkbox" .checked="c.Content().Consent" @change='c.Content().Consent = event.PropBool("target", "checked")'/>Send this metadata for automated assessment. Provider charges and data policies apply.</label>
+        <button class="primary" :disabled="c.Content().Busy" @click="c.App.ClassifyIndicator()" vg-content="labelBool(c.Content().Busy, `Classifying…`, `Assess severity`)"></button>
+      </div>
+      <p vg-if='!c.App.Data.Obj("integrations").Bool("jev_enabled")' class="small">Automated assessment is not configured for this workspace.</p>
+    </section>
     <div vg-if="c.Content().Finding != nil &amp;&amp; !c.App.Operate()" class="notice">Your account has read-only access to this finding.</div>
     <div vg-if="c.Content().Finding != nil &amp;&amp; c.App.Operate()">
       <div class="inline-actions"><label>Review status</label><select aria-label="Finding triage status" .value="c.Content().Status" @change='c.Content().Status = event.PropString("target", "value")'><option vg-for="_, status := range statuses" :value="status" vg-content="status"></option></select><button class="primary" :disabled="c.Content().Busy" @click="c.App.SaveTriage()">Save status</button></div>
       <p class="small">Operator status does not prove a fix. Re-scan and review the affected workload to verify remediation.</p>
-      <h2>Optional AI explanation</h2><p class="small">The following metadata is the complete finding payload sent to your selected provider.</p><pre class="evidence" vg-content="c.Content().Evidence"></pre>
+      <h2>Optional AI explanation</h2><p class="small">The following metadata is the complete finding payload sent to your selected provider.</p><main:JsonView :Text="c.Content().Evidence"></main:JsonView>
       <p vg-if="len(c.App.Providers()) == 0" class="notice">No AI provider is enabled for explanations.</p>
       <div vg-if="len(c.App.Providers()) > 0"><select aria-label="AI provider" .value="c.Content().Provider" @change='c.Content().Provider = event.PropString("target", "value")'><option vg-for="_, provider := range c.App.Providers()" :value='provider.Text("id")' vg-content='provider.Text("id") + " · " + provider.Text("model")'></option></select>
         <label class="check"><input type="checkbox" .checked="c.Content().Consent" @change='c.Content().Consent = event.PropBool("target", "checked")'/>I approve sending the metadata above to this provider. Charges and provider data policies may apply.</label><button class="primary" :disabled="c.Content().Busy" @click="c.App.Explain()">Request explanation</button><p class="small">AI suggestion, not verified evidence</p><div class="explanation" vg-content="c.Content().Explanation"></div>
@@ -34,11 +48,32 @@
       <aside vg-if="c.Content().SourceTree != nil" class="source-explorer" aria-label="Source file explorer"><h2>Source files</h2><p class="small">Select a file · numbers show issues</p><main:FileTree :Node="c.Content().SourceTree" :App="c.App"></main:FileTree><p vg-if="len(c.Content().SourceTree.Children) == 0" class="small">No matching files</p></aside>
       <div class="source-results"><main:Panel vg-for="_, panel := range c.Content().Panels" :Data="panel"></main:Panel></div>
     </div>
-    <details vg-if='c.Content().Raw != ""'><summary vg-content="c.Content().RawLabel"></summary><pre class="evidence" vg-content="c.Content().Raw"></pre></details>
+    </section>
+    <section vg-if='c.Content().RequestTabs &amp;&amp; (c.Content().RequestTab == "headers" || c.Content().RequestTab == "body")' :id='"request-panel-" + c.Content().RequestTab' role="tabpanel" :aria-labelledby='"request-tab-" + c.Content().RequestTab' tabindex="0">
+      <p class="notice" vg-content="c.Content().RequestStatus(c.Content().RequestTab)"></p>
+      <main:JsonView vg-if="c.Content().RequestCaptured(c.Content().RequestTab)" :Text="pretty(c.Content().Request[c.Content().RequestTab])"></main:JsonView>
+    </section>
+    <section vg-if='c.Content().RequestTabs &amp;&amp; c.Content().RequestTab == "evidence"' id="request-panel-evidence" role="tabpanel" aria-labelledby="request-tab-evidence" tabindex="0"><main:JsonView :Text="c.Content().Raw"></main:JsonView></section>
+    <details vg-if='!c.Content().RequestTabs &amp;&amp; c.Content().Raw != ""'><summary vg-content="c.Content().RawLabel"></summary><main:JsonView :Text="c.Content().Raw"></main:JsonView></details>
   </div>
 </dialog>
 <script type="application/x-go">
 type Detail struct { App *Root; LastModal *ModalData; Closing *ModalData }
+func(c *Detail) RequestTabKey(event vugu.DOMEvent) {
+  key := event.JSEvent().Get("key").String()
+  index := 0
+  for i, tab := range requestTabs { if tab[0] == c.Content().RequestTab { index = i } }
+  switch key {
+  case "ArrowRight": index = (index + 1) % len(requestTabs)
+  case "ArrowLeft": index = (index + len(requestTabs) - 1) % len(requestTabs)
+  case "Home": index = 0
+  case "End": index = len(requestTabs) - 1
+  default: return
+  }
+  event.PreventDefault()
+  c.Content().RequestTab = requestTabs[index][0]
+  js.Global().Get("document").Call("getElementById", "request-tab-" + c.Content().RequestTab).Call("focus")
+}
 func(c *Detail) Content() *ModalData {
   if !c.App.Signed { return nil }
   if c.App.Modal != nil { return c.App.Modal }

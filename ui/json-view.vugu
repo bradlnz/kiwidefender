@@ -1,0 +1,27 @@
+<iframe :id="c.ID()" class="json-frame" title="JSON evidence editor" src="/query/json.html"></iframe>
+<script type="application/x-go">
+type JsonView struct { Text string; ready bool; last string; callback js.Func; env vugu.EventEnv }
+func(c *JsonView) ID() string { return fmt.Sprintf("json-%p", c) }
+func(c *JsonView) Init(ctx vugu.InitCtx) {
+ c.env = ctx.EventEnv()
+ c.callback = js.FuncOf(func(this js.Value, args []js.Value) any {
+  event := args[0]
+  if event.Get("origin").String() != js.Global().Get("location").Get("origin").String() { return nil }
+  frame := js.Global().Get("document").Call("getElementById", c.ID())
+  data := event.Get("data")
+  if frame.IsNull() || data.Type() != js.TypeObject || data.IsNull() || data.Get("type").String() != "kiwi-json-ready" || !event.Get("source").Equal(frame.Get("contentWindow")) { return nil }
+  c.env.Lock(); defer c.env.UnlockOnly()
+  c.ready = true; c.last = ""; c.Rendered()
+  return nil
+ })
+ js.Global().Call("addEventListener", "message", c.callback)
+}
+func(c *JsonView) Rendered() {
+ if !c.ready || c.last == c.Text { return }
+ frame := js.Global().Get("document").Call("getElementById", c.ID())
+ if frame.IsNull() { return }
+ frame.Get("contentWindow").Call("postMessage", map[string]interface{}{"type":"kiwi-json", "text":c.Text}, js.Global().Get("location").Get("origin").String())
+ c.last = c.Text
+}
+func(c *JsonView) Destroy() { js.Global().Call("removeEventListener", "message", c.callback); c.callback.Release() }
+</script>

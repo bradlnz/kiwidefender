@@ -38,7 +38,7 @@ func (c *Root) observability() {
 			data.Labels = append(data.Labels, at.Local().Format("15:04"))
 		}
 		for i, key := range keys {
-			series := ChartSeries{Label: names[i], Color: []string{"#237b59", "#6b57b8"}[i%2]}
+			series := ChartSeries{Label: names[i], Color: []string{"var(--chart-primary)", "var(--chart-secondary)"}[i%2]}
 			for _, b := range buckets {
 				var value *float64
 				if b[key] != nil {

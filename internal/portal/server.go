@@ -53,6 +53,7 @@ func (r *rate) allow(limit int, window time.Duration) bool {
 }
 
 type Server struct {
+	jev                          *Jev
 	sso                          *portalSSO
 	store                        *Store
 	repositories                 *RepositoryBrowser
@@ -108,6 +109,9 @@ func (s *Server) setupRequired() bool {
 	return s.authMode != "token" && len(s.store.Users()) == 0
 }
 func (s *Server) Close() {
+	if s.jev != nil {
+		s.jev.client.CloseIdleConnections()
+	}
 	s.ai.Close()
 	if s.repositories != nil {
 		s.repositories.Close()
@@ -214,7 +218,7 @@ func (s *Server) Handler() http.Handler {
 					}
 				}
 				static.ServeHTTP(w, r)
-			case "/", "/app.js", "/app.css", "/wasm_exec.js", "/vugu-renderer.js":
+			case "/", "/theme.js", "/app.js", "/app.css", "/wasm_exec.js", "/vugu-renderer.js":
 				static.ServeHTTP(w, r)
 			default:
 				if strings.HasPrefix(r.URL.Path, "/graph/") {
@@ -439,6 +443,15 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request, key [32]byte, ses
 			observability = &v
 		}
 		f, scans, audit := s.store.viewFindings(view)
+		var security *SearchResult
+		if view == "overview" {
+			result, err := s.store.Search(url.Values{"kind": {"security.indicator"}, "limit": {"5"}})
+			if err != nil {
+				problem(w, 500, "security evidence unavailable")
+				return
+			}
+			security = &result
+		}
 		summary := map[string]int{"scans": len(scans)}
 		if view == "overview" {
 			open := []Finding{}
@@ -480,7 +493,7 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request, key [32]byte, ses
 			}
 			telemetry = &t
 		}
-		jsonResponse(w, 200, map[string]any{"integrations": map[string]any{"mcp_url": s.MCPResource, "repositories_enabled": s.repositories != nil}, "storage_healthy": s.store.Healthy(), "summary": summary, "findings": f, "scans": scans, "audit": audit, "providers": s.providers(), "telemetry": telemetry, "observability": observability, "appliances": s.store.Appliances()})
+		jsonResponse(w, 200, map[string]any{"integrations": map[string]any{"mcp_url": s.MCPResource, "repositories_enabled": s.repositories != nil, "jev_enabled": s.jev != nil}, "storage_healthy": s.store.Healthy(), "summary": summary, "security": security, "findings": f, "scans": scans, "audit": audit, "providers": s.providers(), "telemetry": telemetry, "observability": observability, "appliances": s.store.Appliances()})
 	case "GET /api/observability/exception":
 		s.observabilityException(w, r)
 	case "GET /api/observability/issue":
@@ -604,6 +617,8 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request, key [32]byte, ses
 			return
 		}
 		jsonResponse(w, 200, s.providers())
+	case "POST /api/security/classify":
+		s.classifyIndicator(w, r)
 	case "POST /api/providers/test", "POST /api/findings/explain":
 		s.aiRequest(w, r)
 	default:

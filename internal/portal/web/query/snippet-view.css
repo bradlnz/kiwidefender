@@ -1,1 +1,5 @@
 html,body{margin:0;height:100%;background:#fff;color:#334155;font:13px system-ui}body{display:flex;flex-direction:column}#status{margin:0;padding:8px 12px;border-bottom:1px solid #e2e8f0}#editor{flex:1;min-height:0}.finding-line{background:#fff2cc}
+
+:root[data-theme="dark"] body { background:#0b0b0b; color:#f5f5f5; }
+:root[data-theme="dark"] #status { border-color:#303030; }
+:root[data-theme="dark"] .finding-line { background:#4a3c1c; }

@@ -97,15 +97,67 @@ allowlist of database system/name/operation/table/row counts, peer address/port,
 and HTTP method/route/status attributes. `db.query.text` (or legacy `db.statement`)
 is retained as `otel_attributes.db.query.text`, up to 2 KiB; other selected values
 are capped at 128 bytes. Instrumented apps MUST obfuscate SQL values before export;
-the portal does not parse SQL. Request bodies, headers, bind parameters and
-arbitrary attributes are excluded. Query details appear under **Observability →
+the portal does not parse SQL. Request bodies and headers are excluded by default;
+explicit selected capture is described below. Bind parameters and arbitrary
+attributes remain excluded. Query details appear under **Observability →
 Open trace → Inspect span**, together with duration and parent IDs. Older retained
 spans have no query text if it was previously omitted. Arbitrary
-resource/span attributes, request bodies, links and non-exception span events
+resource/span attributes, links and non-exception span events
 are not stored. Diagnostic text is rendered as text. Informational logs are
 rejected through OTLP partial-success responses; filter them upstream if the
 same Collector receives general logs. Separate exports of the same error may
 count as separate events unless their identity, timestamp and diagnostic match.
+
+## Request investigation tabs
+
+HTTP span details and HTTP threat alerts have **Overview**, **Headers**, **Body**
+and **Evidence** tabs. An exported SERVER span with `security.action=blocked` and
+`security.matched_rule` produces an indicator reporting the source's decision.
+401/403 responses produce access-denied indicators; 5xx responses produce
+informational error indicators. These do not by themselves establish a compromise.
+
+Capture is opt-in per exported span. Instrumentation must select and redact data
+before sending these KiwiDefender-specific attributes:
+
+| Attribute | OTLP type | Value |
+| --- | --- | --- |
+| `kiwidefender.request.capture` | Boolean | `true`; absent/false means no request capture |
+| `kiwidefender.request.headers` | String | JSON object of header names to arrays of string values |
+| `kiwidefender.request.body` | String | A complete, redacted JSON body or selected JSON fields |
+
+Example values, set with your existing OpenTelemetry SDK's span-attribute API:
+
+```json
+{
+  "kiwidefender.request.capture": true,
+  "kiwidefender.request.headers": "{\"Content-Type\":[\"application/json\"]}",
+  "kiwidefender.request.body": "{\"query\":\"synthetic test\",\"password\":\"[REDACTED]\"}"
+}
+```
+
+This is an exporter contract; KiwiDefender does not enable HTTP payload capture in
+your SDK automatically. Existing exporters continue sending metadata only.
+SDK/collector `/v1/events` batches may instead supply a `request` object on
+`agent.call` or `security.indicator` data, with `headers` as the same object and
+`body` as a JSON value. Including that object explicitly opts into evidence retention.
+Both paths apply the same normalization before persistence.
+
+The portal retains at most 8 KiB each of header evidence and JSON body. Header
+values are retained only for Accept, Accept-Encoding, Accept-Language, Content-Type,
+Content-Length, User-Agent and Host; other values, including Authorization and
+Cookie, become `[REDACTED]`. At most 32 header names, four values per name and
+1,024 bytes per value are retained. Invalid/oversized entries show partial capture.
+Common credential and personal-data JSON keys are masked recursively; nesting is
+limited to 16 levels. Invalid JSON, non-JSON bodies and oversized bodies are omitted
+with an explanation, rather than silently presenting a fragment as the full body.
+
+These controls cannot recognize every application-specific secret or personal datum.
+Allowlist evidence fields and redact their values at the source; do not export raw
+passwords, tokens, customer records, or binary uploads. Evidence follows the existing
+workspace access rules and telemetry retention limits; separate app-scoped evidence
+permissions remain planned. Request evidence is excluded from automated severity
+assessment payloads. Missing capture is shown as **Not captured**, never as an empty
+request. JSON is displayed in the read-only Monaco viewer.
 
 ## Bounds and retry behavior
 

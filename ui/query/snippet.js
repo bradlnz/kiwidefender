@@ -32,3 +32,7 @@ try {
   status.textContent = 'Read-only source at scan time · Tab to leave editor';
   window.addEventListener('pagehide',()=>editor.dispose(),{once:true});
 } catch (error) { status.textContent = error.message; status.setAttribute('role','alert'); }
+
+const applyTheme = () => monaco.editor.setTheme(document.documentElement.dataset.theme === 'dark' ? 'vs-dark' : 'vs');
+applyTheme();
+window.addEventListener('kiwi-theme', applyTheme);

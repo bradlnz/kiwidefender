@@ -75,3 +75,25 @@ func chartValue(v *float64) float64 {
 	}
 	return *v
 }
+
+// Close each measured segment independently so missing samples remain gaps.
+func (c *ChartData) Area(s ChartSeries) string {
+	var path strings.Builder
+	start := -1
+	for i := 0; i <= len(s.Values); i++ {
+		if i < len(s.Values) && s.Values[i] != nil {
+			if start < 0 {
+				start = i
+				fmt.Fprintf(&path, "M%.2f 154 ", c.X(i))
+			}
+			fmt.Fprintf(&path, "L%.2f %.2f ", c.X(i), c.Y(*s.Values[i]))
+		} else if start >= 0 {
+			fmt.Fprintf(&path, "L%.2f 154 Z ", c.X(i-1))
+			start = -1
+		}
+	}
+	return path.String()
+}
+func (c *ChartData) BarWidth() float64 {
+	return math.Min(28, 460/float64(max(1, len(c.Labels)))/float64(max(1, len(c.Series))))
+}

@@ -56,6 +56,8 @@ func run() error {
 	ssoConfig := flag.String("sso-config", "", "private Keycloak/OIDC configuration JSON; disabled when empty")
 	mcpConfig := flag.String("mcp-config", "", "private OAuth MCP resource configuration JSON; disabled when empty")
 	localAI := flag.Bool("local-ai", true, "detect the current user's Codex, Claude and Gemini CLI logins for AI explanations")
+	jevKey := flag.String("jev-key-file", "", "private TypeSafe key file for optional Jev indicator classification")
+	jevModel := flag.String("jev-model", "jev-1.14.0", "TypeSafe Jev model for severity classification")
 	flag.Parse()
 	if *showVersion {
 		fmt.Printf("%s commit=%s built=%s\n", version, commit, buildDate)
@@ -166,6 +168,11 @@ func run() error {
 		return err
 	}
 	defer app.Close()
+	if *jevKey != "" {
+		if err := app.ConfigureJev(*jevKey, *jevModel); err != nil {
+			return err
+		}
+	}
 	if *repositoriesRoot != "" {
 		if err := app.ConfigureRepositories(*repositoriesRoot); err != nil {
 			return err

@@ -29,3 +29,16 @@ func TestExplorerPathsAndChartGaps(t *testing.T) {
 		t.Fatalf("missing sample connected as zero: %s", path)
 	}
 }
+
+func TestChartAreaPreservesGaps(t *testing.T) {
+	zero, ten := 0.0, 10.0
+	c := ChartData{Labels: []string{"one", "two", "three", "four"}, Series: []ChartSeries{{Values: []*float64{&zero, &ten, nil, &ten}}}}
+	area := c.Area(c.Series[0])
+	if strings.Count(area, "M") != 2 || strings.Count(area, "Z") != 2 || c.BarWidth() <= 1 {
+		t.Fatal("invalid area or bar geometry", area)
+	}
+	c.Series[0].Values = []*float64{nil, nil, nil, nil}
+	if c.Area(c.Series[0]) != "" || c.HasValues() {
+		t.Fatal("missing samples became measurements")
+	}
+}

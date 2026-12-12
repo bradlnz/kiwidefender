@@ -166,7 +166,7 @@ def main():
             page.locator(".chart-bar").first.click()
             capture("portal-container-details.png", "containers", "Container details", detail=True)
             page.locator("#close-detail").click()
-            capture("portal-calls.png", "calls", "Agent calls")
+            capture("portal-calls.png", "calls", "Instrumented calls")
             page.set_viewport_size({"width": 390, "height": 844})
             capture("portal-mobile.png", "overview", "Your security, in focus.")
             page.get_by_role("button", name="Sign out").click()

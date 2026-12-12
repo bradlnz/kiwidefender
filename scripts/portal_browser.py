@@ -2,12 +2,14 @@
 """Browser regression test. Requires Playwright; never contacts an AI provider."""
 
 import os
+import json
+from datetime import datetime, timezone
 from pathlib import Path
 import sys
 import time
 
 from playwright.sync_api import sync_playwright, expect
-from portal_smoke import PortalHarness, fixture, runtime_fixture
+from portal_smoke import navigate, refresh, PortalHarness, fixture, runtime_fixture
 
 
 def main():
@@ -26,6 +28,10 @@ def main():
         code["findings"] = [{"advisory":"CA5351", "package":"example", "installed":"working-tree", "target":"Example.cs:3", "severity":"MEDIUM", "category":"security", "title":"Weak hash", "snippet":{"start_line":2,"text":"// <img src=x onerror=window.pwned=true>\nMD5.HashData(value);"}}]
         assert h.ingest(code)[0] == 200
         assert h.ingest(runtime_fixture(), path="/v1/events")[0] == 200
+        indicators = []
+        for level, category, rule in (("HIGH", "http.probe", "path_traversal"), ("INFO", "http.server_error", "http.server_error")):
+            indicators.append({"schema_version": 1, "id": "ui-indicator-" + level, "boot_id": "synthetic", "observed_at": datetime.now(timezone.utc).isoformat(), "kind": "security.indicator", "data": {"source": "kubernetes.ingress", "category": category, "severity": level, "rule": rule, "source_ip": "192.0.2.10"}})
+        assert h.ingest({"format": "kiwidefender.events/v1", "events": indicators}, path="/v1/events")[0] == 200
         with sync_playwright() as pw:
             executable = os.environ.get("CHROMIUM_PATH")
             browser = pw.chromium.launch(executable_path=executable, headless=True)
@@ -55,14 +61,109 @@ def main():
             page.locator("#admin-token").fill(h.admin)
             page.get_by_role("button", name="Unlock console").click()
             expect(
-                page.get_by_role("heading", name="Your security, in focus.")
+                page.get_by_role("heading", name="Security overview")
             ).to_be_visible()
-            page.locator("[data-view=observability]").click()
+            expect(page.get_by_role("region", name="Vulnerability severity distribution")).to_be_visible()
+            expect(page.locator("#identity, #connection, #refresh")).to_have_count(0)
+            page.get_by_label("Color theme").select_option("dark")
+            expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+            assert page.locator(".workspace-header").evaluate("e => getComputedStyle(e).backgroundColor") == "rgb(11, 11, 11)"
+            page.reload()
+            expect(page.get_by_label("Color theme")).to_have_value("dark")
+            if os.environ.get("PORTAL_SCREENSHOTS"):
+                dest = Path(os.environ["PORTAL_SCREENSHOTS"])
+                dest.mkdir(parents=True, exist_ok=True)
+                page.screenshot(path=str(dest / "security-overview-dark.png"), full_page=True)
+            page.get_by_label("Color theme").select_option("light")
+            expect(page.locator("html")).to_have_attribute("data-theme", "light")
+            navigation = page.get_by_role("navigation", name="Main navigation")
+            assert navigation.bounding_box()["y"] < page.locator("#content").bounding_box()["y"]
+            first = page.locator("[data-view=overview]").bounding_box()
+            second = page.locator("[data-view=security]").bounding_box()
+            assert first["y"] == second["y"] and second["x"] > first["x"]
+            workspace_menu = page.locator(".nav-group").filter(has=page.locator("summary", has_text="Workspace"))
+            workspace_menu.locator("summary").focus()
+            page.keyboard.press("Enter")
+            expect(workspace_menu).to_have_js_property("open", True)
+            page.get_by_label("Color theme").select_option("dark")
+            expect(workspace_menu).to_have_js_property("open", True)
+            page.get_by_label("Color theme").select_option("light")
+            expect(workspace_menu).to_have_js_property("open", True)
+            page.keyboard.press("Escape")
+            expect(workspace_menu).to_have_js_property("open", False)
+            expect(workspace_menu.locator("summary")).to_be_focused()
+            latest = page.locator("section.card").filter(has=page.get_by_role("heading", name="Latest threat indicators", exact=True))
+            expect(latest.locator("tbody tr")).to_have_count(2)
+            if os.environ.get("PORTAL_SCREENSHOTS"):
+                dest = Path(os.environ["PORTAL_SCREENSHOTS"])
+                dest.mkdir(parents=True, exist_ok=True)
+                page.screenshot(path=str(dest / "security-overview.png"), full_page=True)
+            navigate(page, "security")
+            expect(page.get_by_role("heading", name="Threat activity", exact=True)).to_be_visible()
+            page.get_by_label("Indicator severity").select_option("HIGH")
+            expect(page.locator("#content tbody tr")).to_have_count(1)
+            expect(page.locator("#content tbody")).to_contain_text("path_traversal")
+            page.get_by_role("button", name="Investigate", exact=True).click()
+            expect(page.get_by_role("dialog", name="Fleet record details")).to_be_visible()
+            expect(page.locator("#detail-content")).to_contain_text("Detection rule")
+            expect(page.locator("#detail-content")).to_contain_text("192.0.2.10")
+            page.get_by_role("tab", name="Headers", exact=True).click()
+            expect(page.get_by_role("tabpanel", name="Headers", exact=True)).to_contain_text("Not captured")
+            page.get_by_role("tab", name="Body", exact=True).click()
+            expect(page.get_by_role("tabpanel", name="Body", exact=True)).to_contain_text("Not captured")
+            page.get_by_role("tab", name="Overview", exact=True).click()
+            if os.environ.get("PORTAL_SCREENSHOTS"):
+                page.screenshot(path=str(dest / "threat-investigation.png"), full_page=True)
+            page.keyboard.press("Escape")
+            page.get_by_label("Indicator severity").select_option("INFO")
+            expect(page.locator("#content tbody tr")).to_have_count(1)
+            expect(page.locator("#content tbody")).to_contain_text("http.server_error")
+            # Real ingestion must reach the live table without a page refresh.
+            feed = page.get_by_role("region", name="Live threat detector")
+            rows = page.locator("#content tbody tr")
+            feed.get_by_role("button", name="Pause live feed").click()
+            live_event = dict(indicators[-1], id="ui-indicator-live-1", observed_at=datetime.now(timezone.utc).isoformat())
+            assert h.ingest({"format":"kiwidefender.events/v1", "events":[live_event]}, path="/v1/events")[0] == 200
+            page.wait_for_timeout(6000)
+            expect(rows).to_have_count(1)
+            feed.get_by_role("button", name="Resume live feed").click()
+            expect(rows).to_have_count(2)
+            rows.first.get_by_role("button", name="Investigate", exact=True).click()
+            live_event.update(id="ui-indicator-live-2", observed_at=datetime.now(timezone.utc).isoformat())
+            assert h.ingest({"format":"kiwidefender.events/v1", "events":[live_event]}, path="/v1/events")[0] == 200
+            page.wait_for_timeout(6000)
+            expect(rows).to_have_count(2)
+            page.keyboard.press("Escape")
+            expect(rows).to_have_count(3, timeout=10000)
+            page.route("**/api/search?*", lambda route: route.fulfill(status=503, content_type="application/json", body='{"error":"Synthetic feed interruption"}'))
+            expect(feed.get_by_role("status")).to_contain_text("Feed unavailable", timeout=10000)
+            expect(rows).to_have_count(3)
+            page.unroute("**/api/search?*")
+            expect(feed.get_by_role("status")).to_contain_text("Checking incoming evidence", timeout=10000)
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            navigate(page, "overview")
+            expect(page.get_by_role("heading", name="Security overview")).to_be_visible()
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            if os.environ.get("PORTAL_SCREENSHOTS"):
+                page.screenshot(path=str(dest / "security-overview-mobile.png"), full_page=True)
+            page.set_viewport_size({"width": 1440, "height": 1000})
+            navigate(page, "observability")
             expect(page.get_by_role("heading", name="Observability", exact=True)).to_be_visible()
             expect(page.locator(".trend-chart > svg")).to_have_count(7)
             expect(page.get_by_label("Observability time range")).to_have_value("1h")
             charts = page.locator(".trend-chart")
             assert charts.nth(2).bounding_box()["width"] == charts.nth(0).bounding_box()["width"]
+            page.get_by_label("Call throughput chart type").select_option("area")
+            expect(charts.first.locator("path[fill-opacity='0.12']")).to_have_count(2)
+            page.get_by_label("Call throughput chart type").select_option("bars")
+            assert charts.first.locator("rect").count() > 0
+            point = charts.first.locator("circle[tabindex='0']").first
+            point.focus()
+            expect(charts.first.get_by_role("status")).to_contain_text("/min")
+            page.keyboard.press("Escape")
+            expect(charts.first.get_by_role("status")).to_contain_text("Hover or focus")
+            page.get_by_label("Call throughput chart type").select_option("")
             telemetry = page.request.get(h.origin + "/api/overview?view=observability&window=1h").json()["observability"]
             assert telemetry["calls"] == 3 and telemetry["p95_ms"] == 1200 and telemetry["errors"] == 1
             assert telemetry["buckets"][-1]["cpu_percent"] == 105
@@ -130,7 +231,7 @@ def main():
             expect(page.get_by_role("dialog", name="OpenTelemetry span", exact=True)).to_be_visible()
             page.keyboard.press("Escape")
             expect(page.locator("#detail")).not_to_be_visible()
-            page.locator("[data-view=code]").click()
+            navigate(page, "code")
             expect(page.get_by_role("button", name="View analysis")).to_be_visible()
             expect(page.get_by_role("heading", name="Source files", exact=True)).to_have_count(0)
             folder_row = page.locator("#content tbody tr").filter(has=page.get_by_role("button", name="View analysis"))
@@ -182,10 +283,10 @@ def main():
             page.keyboard.press("Escape")
             expect(page.locator("#detail")).not_to_be_visible()
             assert page.locator("#content").bounding_box() == content_bounds, (content_bounds, page.locator("#content").bounding_box())
-            page.locator("[data-view=overview]").click()
+            navigate(page, "overview")
             # Graph assets/data load only on navigation. Canvas rendering runs in a worker.
             assert not any("view=graph" in url for url in overview_requests)
-            page.locator("[data-view=graph]").click()
+            navigate(page, "graph")
             graph = page.frame_locator('iframe[title="Dependency graph canvas"]')
             expect(graph.locator("#status")).to_contain_text("findings across")
             expect(graph.locator("canvas")).to_be_visible()
@@ -204,8 +305,8 @@ def main():
             graph.get_by_role("button", name="Fit", exact=True).click()
             graph.get_by_role("button", name="All appliances", exact=True).click()
             expect(graph.locator("#title")).to_have_text("Your fleet")
-            page.locator("[data-view=overview]").click()
-            expect(page.get_by_role("heading", name="Your security, in focus.")).to_be_visible()
+            navigate(page, "overview")
+            expect(page.get_by_role("heading", name="Security overview")).to_be_visible()
             # An idle console must not poll or replace the current view.
             loaded = len(overview_requests)
             page.evaluate(
@@ -219,14 +320,14 @@ def main():
             with page.expect_response(
                 lambda response: response.url.split("?")[0].endswith("/api/overview")
             ):
-                page.locator("#refresh").click()
+                refresh(page)
             assert len(overview_requests) == loaded + 1
             # A slow tab must not block navigation or overwrite the next view.
             pending = []
             page.route("**/api/overview?view=kubernetes", lambda route: pending.append(route))
-            page.locator("[data-view=kubernetes]").click()
+            navigate(page, "kubernetes")
             expect(page.get_by_text("Loading workspace…", exact=True)).to_be_visible()
-            page.locator("[data-view=findings]").click()
+            navigate(page, "findings")
             expect(page.get_by_role("heading", name="Evidence before assumptions.")).to_be_visible()
             assert pending
             pending[0].abort()
@@ -244,7 +345,7 @@ def main():
                 route.fulfill(json=payload)
             page.route("**/api/overview?view=kubernetes", cluster_response)
             page.route("**/api/packages?*", lambda route: (package_requests.append(route.request.url), route.fulfill(json={"items": [], "total": 0})))
-            page.locator("[data-view=kubernetes]").click()
+            navigate(page, "kubernetes")
             resources = page.locator("section.card").filter(has=page.get_by_role("heading", name="Cluster resources", exact=True))
             expect(resources.locator("tbody tr")).to_have_count(25)
             expect(resources.locator(".device-icon svg")).to_have_count(25)
@@ -277,14 +378,14 @@ def main():
                 dest = Path(screenshots)
                 dest.mkdir(parents=True, exist_ok=True)
                 page.screenshot(path=str(dest / "portal-kubernetes.png"), full_page=True)
-            page.locator("[data-view=overview]").click()
-            expect(page.get_by_role("heading", name="Your security, in focus.")).to_be_visible()
-            page.locator("[data-view=kubernetes]").click()
+            navigate(page, "overview")
+            expect(page.get_by_role("heading", name="Security overview")).to_be_visible()
+            navigate(page, "kubernetes")
             expect(resources.locator("tbody tr")).to_have_count(25)
             assert len(cluster_requests) == 1 and len(package_requests) == 1
             page.unroute("**/api/packages?*")
             page.unroute("**/api/overview?view=kubernetes")
-            page.locator("[data-view=findings]").click()
+            navigate(page, "findings")
             expect(page.locator('input[type="file"]')).to_have_count(0)
             expect(page.get_by_text("TEST-ADVISORY-001", exact=True)).to_be_visible()
             finding_rows = page.locator("#content tr.inspect-row")
@@ -304,7 +405,7 @@ def main():
             page.get_by_label("Finding triage status").select_option("investigating")
             page.get_by_role("button", name="Save status").click()
             expect(page.locator("#detail")).not_to_be_visible()
-            page.locator("[data-view=index]").click()
+            navigate(page, "index")
             expect(
                 page.get_by_role("heading", name="Search your fleet.")
             ).to_be_visible()
@@ -357,11 +458,14 @@ def main():
             expect(query.locator("#rows")).to_contain_text("test-edge")
             editor = query.get_by_role("textbox", name="Fleet SQL query", exact=True)
             query.get_by_role("button", name="View JSON: data", exact=True).first.scroll_into_view_if_needed()
-            table_bounds = query.locator(".query-table").bounding_box()
+            # Compare table layout, independently of browser scrolling the shorter header.
+            table_geometry = "e => [e.offsetLeft, e.offsetTop, e.offsetWidth, e.offsetHeight]"
+            table_bounds = query.locator(".query-table").evaluate(table_geometry)
             query.get_by_role("button", name="View JSON: data", exact=True).first.click()
             expect(page.get_by_role("dialog", name="JSON data", exact=True)).to_be_visible()
-            expect(page.locator("#detail pre")).to_be_visible()
-            assert query.locator(".query-table").bounding_box() == table_bounds
+            json_view = page.frame_locator("#detail iframe.json-frame")
+            expect(json_view.locator(".monaco-editor")).to_be_visible()
+            assert query.locator(".query-table").evaluate(table_geometry) == table_bounds
             assert not page.locator("#detail").evaluate("el => el.matches(':modal')")
             page.keyboard.press("Escape")
             expect(page.locator("#detail")).not_to_be_visible()
@@ -371,11 +475,13 @@ def main():
             expect(query.get_by_role("button", name="View JSON: tags", exact=True)).to_be_visible()
             expect(query.locator("#rows")).not_to_contain_text("nested")
             query.get_by_role("button", name="View JSON: data", exact=True).click()
-            expect(page.locator("#detail pre")).to_contain_text('"nested": {')
+            expect(json_view.locator(".view-lines")).to_contain_text('"nested"')
+            expect(json_view.locator("img")).to_have_count(0)
             assert page.evaluate("window.pwned === undefined")
             query.get_by_role("button", name="View JSON: tags", exact=True).click()
             expect(page.locator("#detail h1")).to_have_text("tags")
-            expect(page.locator("#detail pre")).to_have_text('[\n  1,\n  2\n]')
+            expect(json_view.locator(".view-lines")).to_contain_text("1,")
+            expect(json_view.locator(".view-lines")).to_contain_text("2")
             if os.environ.get("PORTAL_SCREENSHOTS"):
                 page.screenshot(path=str(dest / "portal-json-pane.png"))
             query.get_by_role("heading", name="SQL query", exact=True).click(position={"x": 5, "y": 5})
@@ -391,7 +497,7 @@ def main():
             expect(query.locator("#rows")).to_contain_text("NULL")
             assert page.evaluate("window.pwned === undefined")
             with page.expect_response(lambda response: response.url.split("?")[0].endswith("/api/overview")):
-                page.locator("#refresh").click()
+                refresh(page)
             expect(query.locator("#rows")).to_contain_text("<script>window.pwned=true</script>")
             editor.press("Control+A")
             page.keyboard.insert_text("DELETE FROM fleet")
@@ -403,8 +509,8 @@ def main():
             expect(page.get_by_text("example-package v1.0.0", exact=True)).to_be_visible()
             expect(page.locator('[data-view="settings"]')).to_have_count(0)
             page.evaluate("location.hash = 'settings'")
-            expect(page.get_by_role("heading", name="Your security, in focus.")).to_be_visible()
-            assert page.evaluate("localStorage.length === 0 && sessionStorage.length === 0")
+            expect(page.get_by_role("heading", name="Security overview")).to_be_visible()
+            assert page.evaluate('localStorage.length === 1 && localStorage.getItem("kiwidefender.theme") === "light" && sessionStorage.length === 0')
             # Two host scans expose both a known OS fix and an observed version change.
             host = fixture()
             host.update(
@@ -445,8 +551,8 @@ def main():
             with page.expect_response(
                 lambda response: response.url.split("?")[0].endswith("/api/overview")
             ):
-                page.locator("#refresh").click()
-            page.locator("[data-view=patches]").click()
+                refresh(page)
+            navigate(page, "patches")
             expect(
                 page.get_by_role("heading", name="Track OS security patches.")
             ).to_be_visible()
@@ -475,14 +581,14 @@ def main():
             with page.expect_response(
                 lambda response: response.url.split("?")[0].endswith("/api/overview")
             ):
-                page.locator("#refresh").click()
-            page.locator("[data-view=patches]").click()
+                refresh(page)
+            navigate(page, "patches")
             page.get_by_role("button", name="Review →", exact=True).click()
             expect(page.get_by_label("AI provider", exact=True)).to_have_value("codex")
             page.get_by_role("button", name="Close finding detail").click()
             # View all real empty states without introducing fake runtime counters.
             for section in ("processes", "containers", "calls", "audit", "overview"):
-                page.locator(f"[data-view={section}]").click()
+                navigate(page, section)
                 expect(page.locator(f"[data-view={section}]")).to_have_attribute(
                     "aria-current", "page"
                 )
@@ -492,7 +598,7 @@ def main():
                 dest.mkdir(parents=True, exist_ok=True)
                 page.screenshot(path=str(dest / "portal-overview.png"), full_page=True)
             page.set_viewport_size({"width": 390, "height": 844})
-            page.locator("[data-view=index]").click()
+            navigate(page, "index")
             expect(
                 page.get_by_role("heading", name="Search your fleet.")
             ).to_be_visible()
@@ -505,22 +611,89 @@ def main():
             assert abs(page.locator("#detail").bounding_box()["width"] - 390) < 1
             page.keyboard.press("Escape")
             expect(page.locator("#detail")).not_to_be_visible()
-            page.locator("[data-view=overview]").click()
+            navigate(page, "overview")
             expect(
-                page.get_by_role("heading", name="Your security, in focus.")
+                page.get_by_role("heading", name="Security overview")
             ).to_be_visible()
             assert page.evaluate(
                 "document.documentElement.scrollWidth <= window.innerWidth"
             )
             if screenshots:
                 page.screenshot(path=str(dest / "portal-mobile.png"), full_page=True)
-            page.locator("[data-view=code]").click()
+            navigate(page, "code")
             page.get_by_role("button", name="Queue scan", exact=True).click()
             expect(page.get_by_role("button", name="View latest results")).to_be_visible(timeout=30000)
             jobs = page.request.get(h.origin + "/api/repositories/jobs").json()["jobs"]
             assert len(jobs) == 1 and jobs[0]["status"] == "completed" and jobs[0]["scan_id"]
             page.get_by_role("button", name="View latest results").click()
             expect(page.get_by_role("heading", name="Scan jobs", exact=True).first).to_be_visible()
+            # Request details come from received OTLP, without a local proxy.
+            now_ns = time.time_ns() - 1_000_000_000
+            request_attrs = {"http.request.method":"POST", "http.route":"/search", "security.action":"blocked", "security.matched_rule":"request-tabs-fixture", "kiwidefender.request.headers":json.dumps({"Content-Type":["application/json"], "Authorization":["fixture-private-bearer"]}), "kiwidefender.request.body":json.dumps({"query":"<img src=x onerror=window.pwned=true>", "password":"fixture-private-password"})}
+            span = {"traceId":"c"*32, "spanId":"d"*16, "name":"POST /search", "kind":2, "startTimeUnixNano":str(now_ns-100_000_000), "endTimeUnixNano":str(now_ns), "attributes":[{"key":k, "value":{"stringValue":v}} for k,v in request_attrs.items()] + [{"key":"kiwidefender.request.capture", "value":{"boolValue":True}}]}
+            assert h.ingest({"resourceSpans":[{"resource":{"attributes":[{"key":"service.name", "value":{"stringValue":"SYNTHETIC request fixture"}}]}, "scopeSpans":[{"spans":[span]}]}]}, path="/v1/traces")[0] == 200
+            page.set_viewport_size({"width":1440, "height":1000})
+            navigate(page, "security")
+            page.get_by_label("Indicator severity").select_option("ALL")
+            row = page.locator("#content tbody tr").filter(has_text="request-tabs-fixture")
+            expect(row).to_have_count(1)
+            row.get_by_role("button", name="Investigate", exact=True).click()
+            # Selected and hovered tabs must remain legible in both themes.
+            contrast = """e => {
+                const rgb = text => text.match(/[\\d.]+/g).slice(0,3).map(Number).map(v => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; });
+                const luminance = color => { const [r,g,b] = rgb(color); return .2126*r + .7152*g + .0722*b; };
+                const style = getComputedStyle(e);
+                let background = style.backgroundColor;
+                if (background === 'rgba(0, 0, 0, 0)') background = getComputedStyle(e.parentElement).backgroundColor;
+                const a = luminance(style.color), b = luminance(background);
+                return (Math.max(a,b) + .05) / (Math.min(a,b) + .05);
+            }"""
+            for theme in ("dark", "light"):
+                page.keyboard.press("Escape")
+                page.get_by_label("Color theme").select_option(theme)
+                row.get_by_role("button", name="Investigate", exact=True).click()
+                for name in ("Overview", "Headers"):
+                    tab = page.get_by_role("tab", name=name, exact=True)
+                    page.locator("#detail h1").hover()
+                    assert tab.evaluate(contrast) >= 4.5
+                    tab.hover()
+                    assert tab.evaluate(contrast) >= 4.5
+            page.get_by_role("tab", name="Overview", exact=True).focus()
+            page.keyboard.press("ArrowRight")
+            expect(page.get_by_role("tab", name="Headers", exact=True)).to_be_focused()
+            expect(page.get_by_role("tab", name="Headers", exact=True)).to_have_attribute("aria-selected", "true")
+            assert page.get_by_role("tab", name="Headers", exact=True).evaluate("e => getComputedStyle(e).outlineStyle") == "solid"
+            headers = page.get_by_role("tabpanel", name="Headers", exact=True).frame_locator("iframe")
+            expect(headers.locator(".view-lines")).to_contain_text("application/json")
+            expect(headers.locator(".view-lines")).to_contain_text("[REDACTED]")
+            page.keyboard.press("ArrowRight")
+            body = page.get_by_role("tabpanel", name="Body", exact=True).frame_locator("iframe")
+            expect(body.locator(".view-lines")).to_contain_text("window.pwned")
+            expect(body.locator(".view-lines")).to_contain_text("[REDACTED]")
+            assert page.evaluate("window.pwned !== true")
+            before_edit = body.locator(".view-lines").inner_text()
+            body.locator(".view-lines").click()
+            page.keyboard.type("unexpected-edit")
+            assert body.locator(".view-lines").inner_text() == before_edit
+            assert body.locator("body").evaluate("window.pwned !== true")
+            retained = page.request.get(h.origin + "/api/search?kind=security.indicator&limit=25").text()
+            assert "fixture-private-" not in retained
+            if screenshots:
+                page.screenshot(path=str(dest / "request-body-tabs.png"), full_page=True)
+            page.get_by_role("tab", name="Body", exact=True).focus()
+            page.keyboard.press("End")
+            expect(page.get_by_role("tab", name="Evidence", exact=True)).to_be_focused()
+            expect(page.get_by_role("tabpanel", name="Evidence", exact=True).frame_locator("iframe").locator(".view-lines")).to_contain_text("http.request_blocked")
+            page.keyboard.press("Home")
+            expect(page.get_by_role("tabpanel", name="Overview", exact=True)).to_contain_text("request-tabs-fixture")
+            page.set_viewport_size({"width":390, "height":844})
+            assert page.locator("#detail").evaluate("e => e.scrollWidth <= e.clientWidth")
+            page.keyboard.press("Escape")
+            navigate(page, "calls")
+            page.locator("#content tbody tr").filter(has_text="POST /search").first.get_by_role("button", name="Inspect", exact=True).click()
+            page.get_by_role("tab", name="Body", exact=True).click()
+            expect(page.get_by_role("tabpanel", name="Body", exact=True).frame_locator("iframe").locator(".view-lines")).to_contain_text("[REDACTED]")
+            page.keyboard.press("Escape")
             page.get_by_role("button", name="Sign out").click()
             expect(page.locator("#login-form")).to_be_visible()
             assert not errors, errors

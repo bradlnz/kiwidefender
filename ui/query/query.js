@@ -111,3 +111,7 @@ document.addEventListener("click", event => {
 document.addEventListener("keydown", event => {
   if (event.key === "Escape") window.parent.postMessage({type:"kiwi-query-close"}, location.origin);
 });
+
+const applyTheme = () => monaco.editor.setTheme(document.documentElement.dataset.theme === 'dark' ? 'vs-dark' : 'vs');
+applyTheme();
+window.addEventListener('kiwi-theme', applyTheme);

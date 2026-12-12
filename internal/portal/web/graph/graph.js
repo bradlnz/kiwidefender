@@ -59,3 +59,7 @@ canvas.addEventListener('keydown',event=>{
   if(event.key==='Enter'){event.preventDefault();explore(selected);}
 });
 window.addEventListener('pagehide',()=>{clearTimeout(debounce);worker.terminate();});
+
+const updateTheme = () => send('theme', {dark: document.documentElement.dataset.theme === 'dark'});
+updateTheme();
+window.addEventListener('kiwi-theme', updateTheme);

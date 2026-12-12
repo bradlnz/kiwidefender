@@ -3,14 +3,14 @@ body { background: transparent; padding: 0; }
 .toolbar input { flex: 1; min-width: 190px; }
 #status { color: var(--muted); font-size: 12px; margin: 0 0 10px; }
 .workspace-graph { display: grid; grid-template-columns: minmax(0,1fr) 260px; gap: 16px; }
-.canvas-card, .inspector { background: white; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.canvas-card, .inspector { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
 .canvas-heading, .graph-footer { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 12px; }
 .canvas-heading { border-bottom: 1px solid var(--line); }
 .canvas-heading strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .canvas-heading > div { display: flex; gap: 4px; }
 .graph-footer { border-top: 1px solid var(--line); font-size: 10px; color: var(--muted); flex-wrap: wrap; }
 .graph-footer button { font-size: 11px; padding: 7px; }
-canvas { display: block; width: 100%; height: 520px; touch-action: none; background: radial-gradient(#dce3df 1px, transparent 1px); background-size: 20px 20px; cursor: grab; }
+canvas { display: block; width: 100%; height: 520px; touch-action: none; background: radial-gradient(var(--line) 1px, transparent 1px); background-size: 20px 20px; cursor: grab; }
 canvas:active { cursor: grabbing; }
 canvas:focus-visible { outline: 3px solid var(--green); outline-offset: -3px; }
 .inspector { padding: 16px; }

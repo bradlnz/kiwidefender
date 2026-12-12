@@ -8,6 +8,10 @@ import (
 )
 
 type ModalData struct {
+	Request                                                                                Object
+	RequestTabs                                                                            bool
+	RequestTab                                                                             string
+	Indicator                                                                              Object
 	ExceptionIssue                                                                         Object
 	SourceTree                                                                             *FileNode
 	Packages                                                                               bool
@@ -114,6 +118,34 @@ func (c *Root) Explain() {
 }
 func (c *Root) showRecord(item Object) {
 	c.Modal = &ModalData{Label: "Fleet record details", Title: item.Text("kind"), Fields: [][2]string{{"Appliance", item.Text("appliance_id")}, {"Tags", tags(item.Obj("tags"))}, {"Observed", stamp(item.Text("observed_at"))}}, Raw: pretty(item.Obj("data")), RawLabel: "Collected metadata (JSON)"}
+	if item.Text("kind") == "security.indicator" {
+		x := item.Obj("data")
+		if x.Text("source") == "application.http" || x.Text("source") == "kubernetes.ingress" {
+			c.Modal.RequestTabs, c.Modal.RequestTab, c.Modal.Request = true, "overview", x.Obj("request")
+			c.Modal.Fields = append(c.Modal.Fields, [2]string{"HTTP method", fallback(x.Text("method"), "Not supplied")}, [2]string{"HTTP status", fallback(x.Text("status"), "Not supplied")})
+		}
+		c.Modal.Title = x.Text("category")
+		if x.Text("risk_category") != "" {
+			c.Modal.Fields = append(c.Modal.Fields, [2]string{"Risk category", x.Text("risk_category")}, [2]string{"OWASP reference", x.Text("owasp")}, [2]string{"Inspection outcome", x.Text("outcome")})
+		}
+		c.Modal.Indicator = item
+		metadata := Object{}
+		for _, key := range []string{"source", "category", "severity", "method", "status", "rule", "count", "window_seconds", "risk_category", "owasp", "outcome"} {
+			if value := x[key]; value != nil {
+				metadata[key] = value
+			}
+		}
+		c.Modal.Evidence = pretty(metadata)
+		if a := item.Obj("assessment"); a.Text("severity") != "" {
+			c.Modal.Fields = append(c.Modal.Fields, [2]string{"Assessed severity", a.Text("severity")}, [2]string{"Assessed", stamp(a.Text("assessed_at"))})
+		}
+
+		c.Modal.Fields = append(c.Modal.Fields, [2]string{"Severity", x.Text("severity")}, [2]string{"Severity source", "Detection rule"}, [2]string{"Rule", x.Text("rule")}, [2]string{"Event source", x.Text("source")}, [2]string{"Source IP", fallback(x.Text("source_ip"), "Not supplied")}, [2]string{"Account", fallback(x.Text("account"), "Not supplied")})
+		c.Modal.Explanation = "This indicator records suspicious or security-relevant activity. It does not establish compromise, AI involvement, or whether a request was blocked."
+		if x.Text("outcome") != "" {
+			c.Modal.Explanation = "The inspection outcome records the ingress action. A known-pattern match indicates a potential threat; resource limits and coverage gaps may also be operational issues. Investigate before declaring a compromise."
+		}
+	}
 }
 func (c *Root) showPackage(scan, pkg Object, fetch bool) {
 	m := &ModalData{Label: "Package details", Title: pkg.Text("name"), Loading: fetch}
@@ -232,6 +264,9 @@ func (c *Root) showRuntime(kind string, r Object) {
 	case "calls":
 		m.Description = "Correlation uses self-reported identity, not attestation. Prompts, arguments and tool outputs are not collected."
 		attributes := r.Obj("otel_attributes")
+		if r["request"] != nil || attributes.Text("http.request.method") != "" || attributes.Text("http.method") != "" || attributes.Text("http.route") != "" {
+			m.RequestTabs, m.RequestTab, m.Request = true, "overview", r.Obj("request")
+		}
 		if query := attributes.Text("db.query.text"); query != "" {
 			p := panel("Database query", "Exported query shape, limited to 2 KiB. Applications must redact values before export.")
 			p.Code = query
@@ -258,4 +293,30 @@ func (c *Root) showRuntime(kind string, r Object) {
 		}
 	}
 	c.Modal = m
+}
+
+func (c *Root) ClassifyIndicator() {
+	m := c.Modal
+	if m == nil || m.Indicator == nil || m.Busy {
+		return
+	}
+	if !m.Consent {
+		c.notify("Approve sending the displayed metadata for assessment first")
+		return
+	}
+	m.Busy = true
+	c.request("security/classify", Object{"id": m.Indicator["id"], "consent": true}, func(v any, err error) {
+		m.Busy = false
+		if c.Modal != m {
+			return
+		}
+		if err != nil {
+			c.notify(err.Error())
+			return
+		}
+		m.Indicator["assessment"] = v
+		c.showRecord(m.Indicator)
+		c.notify("Severity assessment saved; detector evidence preserved")
+		c.Load()
+	})
 }

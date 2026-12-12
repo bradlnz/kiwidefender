@@ -29,6 +29,34 @@ func TestTelemetryRetentionBoundsBytesAndPreservesExceptions(t *testing.T) {
 	}
 }
 
+func TestSecurityIndicatorSeverityAndApplianceFilters(t *testing.T) {
+	s := testStore(t)
+	for _, appliance := range []string{"edge-a", "edge-b"} {
+		for _, severity := range []string{"HIGH", "INFO"} {
+			payload, err := json.Marshal(map[string]any{"format": "kiwidefender.events/v1", "events": []any{map[string]any{
+				"schema_version": 1, "id": "indicator-" + severity, "boot_id": "test", "observed_at": time.Now().UTC(), "kind": "security.indicator",
+				"data": map[string]any{"source": "kubernetes.ingress", "category": "http.probe", "severity": severity, "rule": "synthetic-test"},
+			}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.ApplyEvents(payload, appliance); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, severity := range []string{"HIGH", "INFO"} {
+		result, err := s.Search(url.Values{"kind": {"security.indicator"}, "severity": {severity}, "appliance": {"edge-a"}})
+		if err != nil || result.Total != 1 || len(result.Items) != 1 || result.Items[0].ApplianceID != "edge-a" || !bytes.Contains(result.Items[0].Data, []byte(severity)) {
+			t.Fatalf("incorrect indicator filtering: %+v %v", result, err)
+		}
+	}
+	result, err := s.Search(url.Values{"kind": {"security.indicator"}, "severity": {"CRITICAL"}})
+	if err != nil || result.Total != 0 {
+		t.Fatal("invented a critical indicator", result, err)
+	}
+}
+
 func TestFleetIndexIsolationPersistenceAndRemoval(t *testing.T) {
 	s := testStore(t)
 	for _, id := range []string{"edge-a", "edge-b"} {

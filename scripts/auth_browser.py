@@ -4,7 +4,7 @@ import os
 import sys
 
 from playwright.sync_api import sync_playwright, expect
-from portal_smoke import PortalHarness, fixture
+from portal_smoke import navigate, refresh, PortalHarness, fixture
 
 
 def main():
@@ -26,10 +26,10 @@ def main():
             page.locator("#admin-token").fill("synthetic-browser-password")
             page.locator("#confirm-password").fill("synthetic-browser-password")
             page.get_by_role("button", name="Create administrator", exact=True).click()
-            expect(page.get_by_role("heading", name="Your security, in focus.")).to_be_visible()
+            expect(page.get_by_role("heading", name="Security overview")).to_be_visible()
             expect(page.locator("#login")).to_be_hidden()
             expect(page.locator("#logout")).to_be_hidden()
-            page.locator('[data-view="users"]').click()
+            navigate(page, "users")
             for name, role in (("admin", "admin"), ("reviewer", "operator"), ("reader", "viewer")):
                 page.locator("#user-name").fill(name)
                 page.locator("#user-password").fill("synthetic-browser-password")
@@ -48,13 +48,15 @@ def main():
                 page.locator("#username").fill(name)
                 page.locator("#admin-token").fill("synthetic-browser-password")
                 page.get_by_role("button", name="Unlock console").click()
-                expect(page.locator("#identity")).to_contain_text(role)
+                expect(page.locator("#login")).to_be_hidden()
+                assert page.request.get(h.origin + "/api/session").json()["user"]["role"] == role
+                page.locator(".nav-group > summary").filter(has_text="Workspace").click()
                 if role == "admin":
                     expect(page.locator('[data-view="users"]')).to_be_visible()
                 else:
                     expect(page.locator('[data-view="users"]')).to_be_hidden()
                     assert page.request.get(h.origin + "/api/users").status == 403
-                page.locator('[data-view="findings"]').click()
+                navigate(page, "findings")
                 page.get_by_role("button", name="Review →").click()
                 if role == "viewer":
                     expect(page.get_by_role("button", name="Save status")).to_have_count(0)

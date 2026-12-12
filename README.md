@@ -3,10 +3,9 @@
 </p>
 <h1 align="center">KiwiDefender</h1>
 <p align="center">
-  <strong>A security engine for self-hosted infrastructure.</strong><br>
-  Know what runs on your servers. See what your agents do.<br>
-  Linux appliances, container visibility, code scans, OS patch evidence and agent telemetry<br>
-  in a portal and CouchDB database you operate yourself.
+  <strong>Protect critical systems from AI-driven cyber threats.</strong><br>
+  Find weaknesses. Observe suspicious activity. Enforce controls at protected systems.<br>
+  A SOC workspace fed by OpenTelemetry, instrumentation, SDKs and collectors.
 </p>
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-a3e635?style=flat-square" alt="License: Apache-2.0"></a>
@@ -27,28 +26,86 @@
 
 ## Start here
 
+KiwiDefender's mission is to protect critical systems from AI-driven cyber events,
+including AI-assisted attacks and harmful actions by authorized automation. The
+product direction is a security operations center (SOC) platform for cybersecurity
+professionals, receiving telemetry from deployed systems through OpenTelemetry,
+instrumentation, SDKs and collectors. The shared portal supports investigations;
+the CLI supports setup and automation. Current capabilities include code/dependency
+scans, runtime observations, selected intrusion
+indicators and opt-in application authorization guards. See
+[critical-system protection: capabilities and direction](docs/ai-security.md) for
+implemented controls, protection boundaries and upcoming work.
+
+Connect deployed services through the authenticated [OTLP/HTTP ingestion endpoints](docs/opentelemetry.md)
+or SDK/collector event delivery. Applications and their request traffic do not need
+to run on the SOC host. The local ingress command is a development test fixture.
+
+In **Threat activity**, incoming indicators update every five seconds while the
+feed is active. Open **Investigate** for the **Overview**, **Headers**, **Body** and
+**Evidence** tabs. Selected, redacted request capture is opt-in at the exporter;
+missing capture and retention limits are shown explicitly. JSON uses a read-only
+Monaco viewer. See the [request capture contract](docs/opentelemetry.md#request-investigation-tabs)
+for supported fields and limits.
+
+The portal has horizontal navigation, light/dark themes and keyboard-accessible
+request tabs. App-scoped RBAC, approval workflows, case management and hosted
+GitHub/GitLab/Bitbucket connections remain planned; current access roles apply at
+workspace level. See the [platform security requirements](docs/platform-security.md).
+
+Build the CLI with the Go toolchain in [`.go-version`](.go-version), then scan a folder:
+
+```sh
+go build -o bin/kiwidefender ./cmd/kiwidefender
+./bin/kiwidefender                       # Help and examples
+./bin/kiwidefender scan .                # Readable findings and coverage
+./bin/kiwidefender scan ./app --code-only # Local source checks, no advisory lookups
+./bin/kiwidefender scan ./app --json > report.json
+```
+
+Local scans need no portal, database, account or token. They read the folder without
+running project scripts or changing source files. Dependency checks send package
+names, ecosystems and versions to OSV; source contents are not uploaded. Source
+checks use [locally installed analyzers](docs/code-scanning.md#install-local-analyzers).
+Missing analyzers and coverage gaps are shown explicitly. Exit 0 means a report
+was produced, including findings or partial coverage; exit 1 means failure or a
+missing required source analyzer, and exit 2 means invalid usage.
+
+Use `kiwidefender help scan` for scan options or `kiwidefender help collect` for
+Linux telemetry. Existing collector flags and `kiwidefender-scan` worker commands
+remain supported. Running `kiwidefender` without arguments now prints help.
+
 | I want to… | Guide |
 | --- | --- |
+| Protect critical systems from AI-driven activity | [Protection direction](docs/ai-security.md) |
+| Find weaknesses in application code | [Code scanning](docs/code-scanning.md) |
+| Restrict access to protected application operations | [SDK guards and policy](docs/inline-protection.md) |
+| Inspect authentication and ingress indicators | [Runtime security](docs/runtime-security.md) |
+| Inspect instrumented agent activity | [Agent telemetry](docs/agent-telemetry.md) |
 | Run the portal and connect my first machine | [Setup](docs/setup.md) |
-| Scan a local repository | [Code scanning](docs/code-scanning.md) |
 | Instrument an application or agent | [SDKs](sdks/README.md) · [OpenTelemetry](docs/opentelemetry.md) |
 | Connect an AI client | [OAuth MCP](docs/mcp.md) · [Plugins and skills](docs/ai-integrations.md) |
 | Review deployment requirements | [Security](SECURITY.md) · [Validation](docs/production.md) |
 
-## Built for self-hosted workloads
+## Protection centered on critical systems
 
-KiwiDefender brings runtime observations and software inventory together across
-Linux servers, VMs and containers. You run the collection, indexing, storage and
-browser console on your own infrastructure. No mandatory cloud account or AI
-subscription is required.
+The assets to protect are your services, infrastructure, sensitive data and
+privileged operations. KiwiDefender combines explicit application authorization
+with code scans and runtime evidence from Linux servers, VMs and containers.
+Security decisions must be based on observed behavior and policy violations;
+current telemetry does not establish whether an attacker used AI. Run scans locally
+and operate the optional collection, indexing, storage and browser console on your
+own infrastructure. No mandatory cloud account or AI subscription is required.
 
+- **Application authorization:** opt-in SDK guards apply explicit allow/deny rules, effective scopes, local revocations and rate limits before covered requests and tool calls. Protected applications must supply validated identity and integrate guards before effects begin.
+- **Intrusion indicators:** bounded SSH/sudo and ingress-log watchers report selected authentication, privilege and probing indicators. These are evidence-based rules, not AI attribution or comprehensive attack detection.
+- **Local code scans:** inspect dependency CVEs and local Semgrep source-security findings for Go, Python, JavaScript/TypeScript and Ruby without running repository scripts.
 - **Linux and container visibility:** process identity, resource use, Docker inventory and lifecycle events, with inspectable metadata, resource charts and memory gauges.
 - **Package and patch evidence:** searchable installed inventory, package detail panels, available repository updates, observed version changes and OSV CVSS 2/3/4 severity.
-- **Agent activity:** explicitly instrumented tool/model calls, latency, outcomes and bounded metadata; no prompt or tool-result storage.
+- **Optional agent telemetry:** explicitly instrumented tool/model calls provide additional context for automation you operate; external attackers need not emit telemetry. No prompt or tool-result storage.
 - **Multiple appliances:** unique node credentials, HTTPS delivery, searchable tags, heartbeats and durable retry queues.
-- **Go + WebAssembly UI:** Vugu components render the console in your browser, with locally bundled Monaco query and snippet editors.
+- **Go + WebAssembly UI:** Vugu components render the console in your browser, with bundled Monaco query, request-evidence and snippet editors.
 - **Your access controls:** first-launch administrator setup, Admin / Operator / Viewer accounts, and token-free local development after setup.
-- **Local code scans:** inspect dependency CVEs and local Semgrep source-security findings for Go, Python, JavaScript/TypeScript and Ruby without running repository scripts.
 - **OAuth MCP:** an optional read-only HTTP endpoint for external clients, with token introspection and explicit mappings to existing users. The AI settings page has been removed.
 
 The Go executables embed the Vugu WebAssembly UI and use pinned CVSS and Go manifest parsers. CouchDB persists the
@@ -362,3 +419,5 @@ RBAC configuration across namespaces, retaining cluster/resource identity.
 Open **Kubernetes** to inspect resource reports. Scheduling starts suspended; validate your
 lab before enabling it. Node filesystem and runtime evidence require a Linux node
 appliance. [Build, install and validate the cluster appliance](docs/kubernetes.md).
+
+Development ingress fixture: `kiwidefender ingress --upstream http://127.0.0.1:8780`. Production telemetry is fed in through [OpenTelemetry](docs/opentelemetry.md), SDKs and collectors. See [fixture coverage and the PlaceContext Cloud smoke test](docs/ingress.md).

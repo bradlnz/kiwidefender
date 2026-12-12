@@ -67,6 +67,7 @@ func (s *Store) ApplyEvents(b []byte, appliance string) error {
 			if strictJSON(e.Data, &indicator) != nil || !detection.Valid(indicator) {
 				return errors.New("invalid security indicator")
 			}
+			indicator.Request = model.SanitizeRequest(indicator.Request)
 			value = indicator
 		case "process.observed", "process.sample":
 			var p model.Process
@@ -118,6 +119,7 @@ func (s *Store) ApplyEvents(b []byte, appliance string) error {
 			if strictJSON(e.Data, &p) != nil || ingest.Validate(p.Call, now) != nil || len(p.CallKey) > 128 || len(p.MatchedProcess) > 128 || len(p.MatchedContainer) > 128 || len(p.Correlation) > 256 {
 				return errors.New("invalid agent call")
 			}
+			p.Request = model.SanitizeRequest(p.Request)
 			value = p
 		case "agent.started":
 			var p struct {
@@ -144,7 +146,7 @@ func (s *Store) ApplyEvents(b []byte, appliance string) error {
 			return errors.New("unsupported event kind")
 		}
 		data, _ := json.Marshal(value)
-		records = append(records, Document{hashID(appliance, e.ID), e.Kind, appliance, batch.Tags, e.ObservedAt, now, data})
+		records = append(records, Document{nil, hashID(appliance, e.ID), e.Kind, appliance, batch.Tags, e.ObservedAt, now, data})
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -208,7 +210,7 @@ func (s *Store) Heartbeat(b []byte, id string) error {
 			scan.Inventory = nil
 			scan.Findings = nil
 			data, _ := json.Marshal(scan)
-			next.Records = append(next.Records, Document{scan.ID, "scan.removed", id, scan.Tags, input.At, now, data})
+			next.Records = append(next.Records, Document{nil, scan.ID, "scan.removed", id, scan.Tags, input.At, now, data})
 		}
 		next.Records = retained(next.Records, now)
 		a.LastCycle = input.At

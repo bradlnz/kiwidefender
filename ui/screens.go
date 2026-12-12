@@ -7,27 +7,31 @@ import (
 )
 
 func (c *Root) overview() {
-	c.Title = "Your security, in focus."
-	c.Description = "Host activity, container context, and centrally indexed scanner findings."
+	c.Title = "Security overview"
+	c.Description = "Prioritize threats, investigate evidence, and understand the systems at risk."
 	open := c.Data.List("findings")
 	summary := c.Data.Obj("summary")
 	critical, high := int(summary.Number("CRITICAL")), int(summary.Number("HIGH"))
 	t := c.Data.Obj("telemetry")
-	running := int(summary.Number("running_containers"))
-	c.Stats = [][3]string{{"CRITICAL / HIGH", fmt.Sprintf("%d / %d", critical, high), "Unresolved scanner findings"}, {"NEEDS REVIEW", fmt.Sprint(summary.Number("open")), "Open or investigating"}, {"OBSERVED PROCESSES", fmt.Sprint(summary.Number("processes")), "Recent two-minute window"}, {"RUNNING CONTAINERS", fmt.Sprint(running), "Recently observed"}}
-	c.Notices = append(c.Notices, fmt.Sprintf("%d indexed appliance artifacts available. Check scan timestamps and coverage warnings before making decisions.", int(summary.Number("scans"))))
-	p := panel("Findings to investigate", "Ordered by scanner-reported severity", "Advisory / package", "Severity", "Action")
+	connected := 0
+	for _, appliance := range c.Data.List("appliances") {
+		if !appliance.Bool("stale") {
+			connected++
+		}
+	}
+	c.Stats = [][3]string{{"PRIORITY VULNERABILITIES", fmt.Sprint(critical + high), "Critical + high · unresolved"}, {"OPEN VULNERABILITIES", fmt.Sprint(summary.Number("open")), "Open or investigating"}, {"SECURITY INDICATORS", fmt.Sprint(c.Data.Obj("security").Number("total")), "Retained evidence · not confirmed attacks"}, {"REPORTING APPLIANCES", fmt.Sprintf("%d / %d", connected, len(c.Data.List("appliances"))), "Heartbeat within five minutes"}}
+	p := panel("Priority vulnerabilities", "Scanner severity · highest priority first", "Advisory / package", "Severity", "Action")
 	p.Rows = c.findingRows(open[:min(5, len(open))], true)
 	if len(open) == 0 {
 		p.Empty = "No open findings in current scans"
 		p.Hint = "This only covers the artifacts and package ecosystems listed by the scanner. It is not a whole-system all-clear."
 	}
-	health := panel("Workspace status", "Visibility and limits, at a glance")
+	health := panel("Collection coverage", "Collection health is separate from enforcement coverage.")
 	health.Fields = [][2]string{{"Event source", labelBool(t.Bool("source_available"), "Readable", "Not available")}, {"Latest event", stamp(t.Text("last_event_at"))}, {"Indexed artifacts", fmt.Sprint(int(summary.Number("scans")))}, {"Portal storage", labelBool(c.Data.Bool("storage_healthy"), "Healthy", "Unavailable")}, {"Invalid / unreadable records", t.Text("read_errors")}, {"Recent-view limit reached", labelBool(t.Bool("truncated"), "Yes — history may be incomplete", "No")}}
 	health.Lines = []string{"The portal reads collector telemetry and the central scan index; it has no Docker socket or process-execution access."}
-	calls := c.callPanel(t.List("calls")[:min(5, len(t.List("calls")))])
-	calls.Title = "Recent agent calls"
-	c.Panels = []*PanelData{p, health, calls}
+	activity := c.indicatorPanel(c.Data.Obj("security"), true)
+	activity.Title = "Latest threat indicators"
+	c.Panels = []*PanelData{activity, p, health}
 }
 func (c *Root) findings() {
 	c.Title = "Evidence before assumptions."
@@ -161,7 +165,7 @@ func (c *Root) inventory() {
 }
 func (c *Root) integrations() {
 	c.Title = "Connect clients and telemetry."
-	c.Description = "Connect application telemetry with OpenTelemetry, and AI clients with OAuth MCP."
+	c.Description = "Receive telemetry from deployed applications, SDKs and collectors. Connect investigation clients with OAuth MCP."
 	endpoint := c.Data.Obj("integrations").Text("mcp_url")
 	p := panel("MCP not configured", "Choose an HTTPS endpoint and configure an OAuth provider before connecting clients.")
 	if endpoint != "" {
@@ -169,12 +173,10 @@ func (c *Root) integrations() {
 		p.Description = "Your endpoint: " + endpoint
 	}
 	p.Lines = []string{"An administrator configures the provider and maps your identity to a KiwiDefender account. See docs/mcp.md and docs/ai-integrations.md in your private checkout."}
-	skills := panel("Install investigation skills", "Run on the computer using the AI client. Preview first; existing custom skills are preserved.")
-	skills.Code = "python3 scripts/setup_ai.py --client both --user\npython3 scripts/setup_ai.py --client both --user --apply"
-	otel := panel("OpenTelemetry", "Send instrumented application spans, exceptions and stack traces to the appliance ingestion listener.")
+	otel := panel("OpenTelemetry", "Receive application spans, security outcomes and exceptions from instrumentation or an OpenTelemetry Collector.")
 	otel.Lines = []string{"OTLP/HTTP accepts JSON or Protobuf, with optional gzip. Configure an appliance bearer token and trust the portal CA on the exporting host.", "Incoming-call volume counts server spans. Exception details load stack traces on demand. Collector setup and collection limits: docs/opentelemetry.md."}
 	otel.Code = "POST /v1/traces\nPOST /v1/logs\nAuthorization: Bearer YOUR_APPLIANCE_TOKEN"
-	c.Panels = []*PanelData{otel, p, skills}
+	c.Panels = []*PanelData{otel, p}
 	if endpoint != "" {
 		safe := "'" + strings.ReplaceAll(endpoint, "'", "'\"'\"'") + "'"
 		codex := panel("Codex", "Use your registered OAuth client ID, then complete sign-in in the client.")
@@ -183,7 +185,7 @@ func (c *Root) integrations() {
 		claude.Code = "claude mcp add --transport http --scope user --client-id YOUR_CLIENT_ID --callback-port 8765 kiwidefender " + safe
 		c.Panels = append(c.Panels, codex, claude)
 	}
-	c.Notices = append(c.Notices, "MCP tools are read-only. Skills do not install patches, grant access or enable telemetry collection.")
+	c.Notices = append(c.Notices, "MCP tools provide read-only investigation access.")
 }
 func (c *Root) audit() {
 	c.Title = "A record of your changes."
@@ -219,11 +221,11 @@ func (c *Root) callPanel(calls []Object) *PanelData {
 }
 func (c *Root) runtime() {
 	kind := c.View
-	c.Title = map[string]string{"processes": "Processes", "containers": "Containers", "calls": "Agent calls"}[kind]
+	c.Title = map[string]string{"processes": "Processes", "containers": "Containers", "calls": "Instrumented calls"}[kind]
 	c.Description = map[string]string{"processes": "Recently observed host processes. Entries expire after two minutes without a sample.", "containers": "Container inventory and counters from the collector. The portal has no Docker control privileges.", "calls": "Recent instrumented calls from the collector and stored fleet history. Identity is self-reported, not attested."}[kind]
 	t := c.Data.Obj("telemetry")
 	if !c.Fresh() {
-		c.Notices = append(c.Notices, "Telemetry is unavailable or stale. Check the collector and the portal’s --events-dir permissions.")
+		c.Notices = append(c.Notices, "Telemetry is unavailable or stale. Check exporter delivery, ingestion credentials and collection health.")
 	}
 	if t.Bool("truncated") {
 		c.Notices = append(c.Notices, "This is a bounded recent view, not a complete historical inventory. Rotation, capacity limits, or startup tailing can omit earlier records.")
@@ -325,19 +327,33 @@ func (c *Root) runtime() {
 }
 
 func (c *Root) security() {
-	c.Title = "Security events."
-	c.Description = "OS authentication and ingress log indicators. Patterns require investigation; they do not confirm an intrusion."
-	p := panel("Recent indicators", "Bounded log monitoring can miss events during outages, rotation or traffic bursts. An empty result does not prove the environment is safe.", "Observed", "Appliance", "Category / rule", "Severity", "Source IP / account", "Details")
+	c.Title = "Threat activity"
+	c.Description = "Investigate suspicious activity against your systems, with severity and supporting evidence."
 	if c.Result == nil {
 		return
 	}
-	for _, item := range c.Result.List("items") {
+	p := c.indicatorPanel(c.Result, false)
+	c.paginate(p, int(c.Result.Number("total")))
+	c.Panels = append(c.Panels, p)
+}
+
+func (c *Root) indicatorPanel(result Object, compact bool) *PanelData {
+	p := panel("Security indicators", "Detector and automated severities are separate assessments. Indicators require investigation; they do not confirm an intrusion.", "Detector severity", "Assessed severity", "Risk category", "Action", "Activity / rule", "Appliance", "Observed", "Details")
+	if !compact {
+		p.Headers = []string{"Detector severity", "Assessed severity", "Risk category", "Action", "Activity / rule", "Appliance", "Source IP / account", "Observed", "Details"}
+	}
+	for _, item := range result.List("items") {
 		x := item.Obj("data")
-		p.Rows = append(p.Rows, []Cell{text(stamp(item.Text("observed_at"))), text(item.Text("appliance_id")), lines(x.Text("category"), x.Text("rule")), badge(x.Text("severity")), lines(x.Text("source_ip"), x.Text("account")), inspect("Inspect", func() { c.ShowRecord(item) })})
+		row := []Cell{badge(x.Text("severity")), badge(fallback(item.Obj("assessment").Text("severity"), "Not assessed")), text(fallback(x.Text("risk_category"), "Not categorized")), badge(fallback(x.Text("outcome"), "Not reported")), lines(x.Text("category"), x.Text("rule")), text(item.Text("appliance_id"))}
+		if !compact {
+			row = append(row, lines(x.Text("source_ip"), x.Text("account")))
+		}
+		row = append(row, text(stamp(item.Text("observed_at"))), inspect("Investigate", func() { c.ShowRecord(item) }))
+		p.Rows = append(p.Rows, row)
 	}
 	if len(p.Rows) == 0 {
 		p.Empty = "No matching indicators in retained evidence"
+		p.Hint = "Check collection health and filters. An empty queue does not establish that systems are safe."
 	}
-	c.paginate(p, int(c.Result.Number("total")))
-	c.Panels = append(c.Panels, p)
+	return p
 }

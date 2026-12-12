@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 import sys
 
 from playwright.sync_api import expect, sync_playwright
-from portal_smoke import PortalHarness, runtime_fixture
+from portal_smoke import navigate, refresh, PortalHarness, runtime_fixture
 
 
 def main():
@@ -56,26 +56,26 @@ def main():
             expect(page.locator("#content .skeleton")).to_be_visible()
             expect(page.locator("#content")).to_have_attribute("aria-busy", "true")
             held.pop().continue_()
-            expect(page.get_by_role("heading", name="Your security, in focus.")).to_be_visible()
+            expect(page.get_by_role("heading", name="Security overview")).to_be_visible()
 
             # A failed refresh retains the current screen and clears its busy state.
             page.route("**/api/overview", lambda route: held.append(route), times=1)
-            page.locator("#refresh").click()
-            expect(page.get_by_role("heading", name="Your security, in focus.")).to_be_visible()
+            refresh(page)
+            expect(page.get_by_role("heading", name="Security overview")).to_be_visible()
             held.pop().fulfill(status=503, content_type="application/json", body='{"error":"Synthetic unavailable response"}')
-            expect(page.locator("#refresh")).to_be_enabled()
+            expect(page.locator("#content")).to_have_attribute("aria-busy", "false")
             expect(page.locator("#content .skeleton")).to_have_count(0)
 
             for section, title in (("index", "Loading fleet records…"), ("findings", "Loading findings…"), ("users", "Loading users…")):
                 pattern = "**/api/users" if section == "users" else "**/api/search?*"
                 page.route(pattern, lambda route: held.append(route), times=1)
-                page.locator(f"[data-view={section}]").click()
+                navigate(page, section)
                 expect(page.locator("#content .skeleton")).to_be_visible()
                 expect(page.locator("#content .skeleton")).to_contain_text(title)
                 held.pop().continue_()
                 expect(page.locator("#content .skeleton")).to_have_count(0)
 
-            page.locator("[data-view=index]").click()
+            navigate(page, "index")
             expect(page.get_by_role("heading", name="Fleet records", exact=True)).to_be_visible()
             page.route("**/api/search?*", lambda route: held.append(route), times=1)
             page.get_by_role("button", name="Search", exact=True).click()
@@ -90,7 +90,7 @@ def main():
                     ("containers", "Container details", "demo/workload:documentation"),
                     ("calls", "Agent call details", "unmatched_self_reported_identity"),
                 ):
-                    page.locator(f"[data-view={section}]").click()
+                    navigate(page, section)
                     expect(page.locator(f"[data-view={section}]")).to_have_attribute("aria-current", "page")
                     expect(page.locator(".chart-bar").first).to_be_visible()
                     # Chart bars are real keyboard-operable buttons opening details.
@@ -114,7 +114,7 @@ def main():
                         expect(page.locator("#detail-content .runtime-gauges")).to_contain_text("0 B / 256.0 MiB")
                     page.locator("#close-detail").click()
                 for section in ("patches",):
-                    page.locator(f"[data-view={section}]").click()
+                    navigate(page, section)
                     expect(page.locator(f"[data-view={section}]")).to_have_attribute("aria-current", "page")
                     expect(page.locator("#content .skeleton")).to_have_count(0)
                     page.get_by_role("button", name="Inspect package", exact=True).first.click()
@@ -125,7 +125,7 @@ def main():
                     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                     page.keyboard.press("Escape")
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-            page.locator("[data-view=code]").click()
+            navigate(page, "code")
             row = page.get_by_role("row").filter(has_text="ui-repository")
             expect(row).to_be_visible()
             row.get_by_role("button", name="Analyze folder", exact=True).click()
@@ -139,7 +139,7 @@ def main():
             page.get_by_label("Code issue category", exact=True).select_option("reliability")
             expect(page.locator("#content")).to_contain_text("ruff:F821")
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-            page.locator("[data-view=integrations]").click()
+            navigate(page, "integrations")
             expect(page.get_by_role("heading", name="MCP not configured", exact=True)).to_be_visible()
             expect(page.locator("#content")).not_to_contain_text("security.example")
             assert not errors, errors
